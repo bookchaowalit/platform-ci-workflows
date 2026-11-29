@@ -32,7 +32,7 @@ Private repositories never run on the local machine. The runner image and its pi
 The Railway runner has no Docker, so `services:` containers, image builds, image scans,
 Testcontainers and ZAP are deferred to a later phase (see the ADR in `architecture-docs`).
 
-`ci-python` keeps the uv cache in a per-job directory (`runner.temp`) on every runner (v1.6.8;
+`ci-python` keeps the uv cache in a per-job directory (`runner.temp`) on every runner (v1.6.8; v1.6.9 skips the save when a job never called uv;
 v1.6.7 turned the Actions cache off on self-hosted runners instead). A self-hosted runner otherwise
 uses its persistent `/root/.cache/uv`, shared by every job and repository, so the saved cache held
 every repository's packages (1–2 GB) and restoring or saving it hung for 10+ minutes.

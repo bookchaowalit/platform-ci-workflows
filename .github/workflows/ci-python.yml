@@ -107,6 +107,8 @@ jobs:
           # the saved cache held every repo's packages (1-2 GB) and restore/save hung for 10+ minutes
           # (ai-stack, 2026-11-29). runner.temp is emptied per job, so only this job's packages are saved.
           cache-local-path: ${{ runner.temp }}/setup-uv-cache
+          # a job that never calls uv leaves no cache dir; skip the save instead of failing the job
+          ignore-nothing-to-cache: true
           cache-dependency-glob: |
             ${{ inputs.working-directory }}/uv.lock
             ${{ inputs.working-directory }}/requirements*.txt
