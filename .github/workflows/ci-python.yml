@@ -101,10 +101,12 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           python-version: ${{ inputs.python-version }}
-          # GitHub-hosted only. A self-hosted runner keeps UV_CACHE_DIR (/root/.cache/uv) across jobs and
-          # repositories, so saving it uploaded every repo's packages (1-2 GB) and restore/save hung for
-          # 10+ minutes (ai-stack, 2026-11-29). That local cache already does the job there.
-          enable-cache: ${{ runner.environment == 'github-hosted' }}
+          enable-cache: true
+          # A per-job cache dir on every runner (setup-uv's GitHub-hosted default). On self-hosted runners
+          # setup-uv otherwise uses the persistent /root/.cache/uv shared by every job and repository, so
+          # the saved cache held every repo's packages (1-2 GB) and restore/save hung for 10+ minutes
+          # (ai-stack, 2026-11-29). runner.temp is emptied per job, so only this job's packages are saved.
+          cache-local-path: ${{ runner.temp }}/setup-uv-cache
           cache-dependency-glob: |
             ${{ inputs.working-directory }}/uv.lock
             ${{ inputs.working-directory }}/requirements*.txt
