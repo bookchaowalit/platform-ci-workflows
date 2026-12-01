@@ -276,6 +276,10 @@ The summary counts untagged pins both per repository and per call. Tests:
 - Tags `v1.x.y` are immutable; `v1` moves to the latest `v1.x.y`. Callers pin a SHA.
 - Every action is pinned by SHA. Security binaries are pinned by version **and** SHA-256. After
   Renovate bumps a `*_VERSION`, run `scripts/tool-checksums.sh` and paste the new `*_SHA256`.
+- Release downloads for Gitleaks, OSV-Scanner, Trivy and actionlint retry transient failures up to
+  three times before failing the install. The workflow checks SHA-256 before making the tool available.
+  The loopback tests in [`tests/tool_download_test.py`](tests/tool_download_test.py) cover recovery,
+  permanent errors, the retry limit, and a checksum mismatch after a retry.
 - [`self-test.yml`](.github/workflows/self-test.yml) runs actionlint, shellcheck and the security
   scan on this repository, calls `ci-node` / `ci-python` / `design-floor` on the fixtures in `tests/fixtures/`, and
   runs [`tests/gates_test.py`](tests/gates_test.py), which executes the gate and Test step scripts
