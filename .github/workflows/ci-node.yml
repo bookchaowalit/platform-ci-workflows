@@ -233,7 +233,14 @@ jobs:
             process.exit(1);
           }
           const { total } = JSON.parse(fs.readFileSync(file, "utf8"));
-          if (!total.lines.total) {
+          const lines = total?.lines;
+          if (!Number.isSafeInteger(lines?.total) || lines.total < 0 ||
+              !Number.isSafeInteger(lines.covered) || lines.covered < 0 || lines.covered > lines.total ||
+              !Number.isFinite(lines.pct) || lines.pct < 0 || lines.pct > 100) {
+            console.log(`::error::Invalid line coverage in ${file}; expected valid line counts and a numeric percentage from 0 to 100.`);
+            process.exit(1);
+          }
+          if (lines.total === 0) {
             console.log("::error::Coverage measured no lines; check the coverage include/exclude settings.");
             process.exit(1);
           }
@@ -241,13 +248,13 @@ jobs:
             .map((k) => `| ${k} | ${total[k].covered}/${total[k].total} | ${total[k].pct}% |`);
           fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
             `### Coverage (gate: lines >= ${threshold}%)\n\n| Metric | Covered | % |\n|---|---|---|\n${rows.join("\n")}\n\n`);
-          if (total.lines.pct < threshold) {
-            console.log(`::error::Line coverage ${total.lines.pct}% is below the ${threshold}% threshold.`);
+          if (lines.pct < threshold) {
+            console.log(`::error::Line coverage ${lines.pct}% is below the ${threshold}% threshold.`);
             process.exit(1);
           }
-          console.log(`Line coverage ${total.lines.pct}% meets the ${threshold}% threshold.`);
-          if (total.lines.pct >= threshold + 2) {
-            console.log(`::notice::Line coverage ${total.lines.pct}% is 2+ points above the threshold; raise coverage-threshold to ${Math.floor(total.lines.pct)} (ratchet).`);
+          console.log(`Line coverage ${lines.pct}% meets the ${threshold}% threshold.`);
+          if (lines.pct >= threshold + 2) {
+            console.log(`::notice::Line coverage ${lines.pct}% is 2+ points above the threshold; raise coverage-threshold to ${Math.floor(lines.pct)} (ratchet).`);
           }
           EOF
 

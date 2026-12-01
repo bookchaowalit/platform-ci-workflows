@@ -87,6 +87,20 @@ def node_cases(tmp: pathlib.Path) -> None:
     check("node gate: missing summary fails", run(gate, d, THRESHOLD="80"), False, "not found")
     d = case("zero"); node_summary(d, 100.0, total=0)
     check("node gate: zero measured lines fails", run(gate, d, THRESHOLD="80"), False, "measured no lines")
+    for label, change in (
+        ("missing-percentage", {"pct": None}),
+        ("non-numeric-percentage", {"pct": "Unknown"}),
+        ("out-of-range-percentage", {"pct": 101}),
+        ("invalid-line-count", {"covered": 11}),
+    ):
+        d = case(label)
+        node_summary(d, 85.0)
+        report = d / "coverage" / "coverage-summary.json"
+        summary = json.loads(report.read_text())
+        summary["total"]["lines"].update(change)
+        report.write_text(json.dumps(summary))
+        check(f"node gate: {label} fails with a clear diagnostic", run(gate, d, THRESHOLD="80"),
+              False, "Invalid line coverage")
     for bad in ("101", "abc", "1e3", "-5", "80%"):
         d = case(f"bad{bad.replace('%', 'pct')}"); node_summary(d, 100.0)
         check(f"node gate: threshold {bad!r} rejected", run(gate, d, THRESHOLD=bad), False, "must be a number from 0 to 100")
