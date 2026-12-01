@@ -29,7 +29,7 @@ jobs:
       - name: Install actionlint ${{ env.ACTIONLINT_VERSION }}
         run: |
           f="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
-          curl -fsSL --retry 3 --retry-max-time 120 --connect-timeout 15 --max-time 120 \
+          curl -fsSL --retry 3 --retry-max-time 180 --connect-timeout 15 --max-time 90 \
             -o "$RUNNER_TEMP/$f" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/$f"
           echo "$ACTIONLINT_SHA256  $RUNNER_TEMP/$f" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/$f" -C "$RUNNER_TEMP" actionlint

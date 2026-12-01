@@ -89,7 +89,7 @@ jobs:
         run: |
           bin="$RUNNER_TEMP/bin"; mkdir -p "$bin"; cd "$RUNNER_TEMP"
           f="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
-          curl -fsSL --retry 3 --retry-max-time 120 --connect-timeout 15 --max-time 120 \
+          curl -fsSL --retry 3 --retry-max-time 180 --connect-timeout 15 --max-time 90 \
             -o "$f" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$f"
           echo "$GITLEAKS_SHA256  $f" | sha256sum -c -
           tar -xzf "$f" -C "$bin" gitleaks
@@ -218,7 +218,7 @@ jobs:
       - name: Install OSV-Scanner ${{ env.OSV_SCANNER_VERSION }}
         run: |
           bin="$RUNNER_TEMP/bin"; mkdir -p "$bin"
-          curl -fsSL --retry 3 --retry-max-time 120 --connect-timeout 15 --max-time 120 -o "$bin/osv-scanner" \
+          curl -fsSL --retry 3 --retry-max-time 180 --connect-timeout 15 --max-time 90 -o "$bin/osv-scanner" \
             "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
           echo "$OSV_SCANNER_SHA256  $bin/osv-scanner" | sha256sum -c -
           chmod +x "$bin/osv-scanner"
@@ -274,7 +274,7 @@ jobs:
         run: |
           bin="$RUNNER_TEMP/bin"; mkdir -p "$bin"; cd "$RUNNER_TEMP"
           f="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
-          curl -fsSL --retry 3 --retry-max-time 120 --connect-timeout 15 --max-time 120 \
+          curl -fsSL --retry 3 --retry-max-time 180 --connect-timeout 15 --max-time 90 \
             -o "$f" "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/$f"
           echo "$TRIVY_SHA256  $f" | sha256sum -c -
           tar -xzf "$f" -C "$bin" trivy

@@ -39,17 +39,21 @@ def release_asset(program: str) -> bytes:
 
 
 class ToolDownloadTest(unittest.TestCase):
-    def run_installer(self, installer, statuses, *, checksum_matches=True):
+    def run_installer(self, installer, statuses, *, checksum_matches=True, stall_first=False):
         workflow, job, tool_name, env_prefix, binary = installer
         job_steps = yaml.safe_load((WORKFLOWS / workflow).read_text())["jobs"][job]["steps"]
         script = next(step["run"] for step in job_steps if step.get("name", "").startswith(f"Install {tool_name} "))
         artifact = release_asset(Path(binary).name)
         observed = []
+        release_stall = threading.Event()
 
         class AssetHandler(BaseHTTPRequestHandler):
             def do_GET(self):
                 status = statuses[min(len(observed), len(statuses) - 1)]
                 observed.append(status)
+                if stall_first and len(observed) == 1:
+                    release_stall.wait(10)
+                    return
                 body = artifact if status == 200 else b"fixture download error"
                 self.send_response(status)
                 self.send_header("Content-Length", str(len(body)))
@@ -66,6 +70,12 @@ class ToolDownloadTest(unittest.TestCase):
                 url = f"http://127.0.0.1:{server.server_port}/asset"
                 script, count = re.subn(r'"https://github\.com/[^"\n]+/releases/download/[^"\n]+"', f'"{url}"', script)
                 self.assertEqual(count, 1, script)
+                if stall_first:
+                    # Scale the real time limits down while preserving their ratio.
+                    attempt = int(re.search(r"--max-time (\d+)", script)[1])
+                    budget = int(re.search(r"--retry-max-time (\d+)", script)[1])
+                    script = re.sub(r"--max-time \d+", "--max-time 2", script)
+                    script = re.sub(r"--retry-max-time \d+", f"--retry-max-time {2 * budget // attempt}", script)
                 root = Path(tmp)
                 digest = hashlib.sha256(artifact if checksum_matches else b"other contents").hexdigest()
                 env = {
@@ -87,6 +97,7 @@ class ToolDownloadTest(unittest.TestCase):
                     self.assertEqual(path.read_bytes(), FIXTURE)
                 return result, observed, installed, published
             finally:
+                release_stall.set()
                 server.shutdown()
                 thread.join()
 
@@ -111,6 +122,13 @@ class ToolDownloadTest(unittest.TestCase):
         self.assertEqual(seen, [503] * 4)
         self.assertFalse(installed)
         self.assertFalse(published)
+
+    def test_timed_out_attempt_can_retry(self):
+        result, seen, installed, published = self.run_installer(INSTALLERS[0], [200, 200], stall_first=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(seen, [200, 200])
+        self.assertTrue(installed)
+        self.assertTrue(published)
 
     def test_checksum_mismatch_never_installs_the_asset_after_retry(self):
         result, seen, installed, published = self.run_installer(INSTALLERS[0], [500, 200], checksum_matches=False)
