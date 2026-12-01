@@ -5,6 +5,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -71,6 +72,8 @@ jobs:
           node-version: "22"
       - name: Gate script tests
         run: uv run --no-project --with "pyyaml==$PYYAML_VERSION" --with "coverage==$COVERAGE_VERSION" python tests/gates_test.py
+      - name: OSV scanner exit tests
+        run: uv run --no-project --with "pyyaml==$PYYAML_VERSION" python tests/scanner_exit_test.py
 
   deploy-tests:
     # Every step script of deploy-railway.yml / deploy-vercel.yml against a local API stub:

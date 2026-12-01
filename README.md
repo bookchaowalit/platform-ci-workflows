@@ -231,7 +231,8 @@ off until the owner turns it on. The runner needs `curl` and `jq` (GitHub-hosted
   scan on this repository, calls `ci-node` / `ci-python` / `design-floor` on the fixtures in `tests/fixtures/`, and
   runs [`tests/gates_test.py`](tests/gates_test.py), which executes the gate and Test step scripts
   against crafted inputs to prove the failure paths (below threshold, missing or stale data,
-  zero lines, invalid thresholds, `require-tests`), and [`tests/deploy_test.py`](tests/deploy_test.py),
+  zero lines, invalid percentages and thresholds, `require-tests`). The OSV exit tests check that a
+  checkout failure cannot be reported as a repository without dependencies. It also runs [`tests/deploy_test.py`](tests/deploy_test.py),
   which runs every deploy step script against a local stub of the GitHub, Railway and Vercel APIs
   (refused ref, stale commit, failed or wrong-commit deployment, smoke failures, rollback hint, and
   verify mode: waiting for Railway's deployment, superseded, never started, read-only calls).
