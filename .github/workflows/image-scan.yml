@@ -92,7 +92,7 @@ jobs:
         run: |
           bin="$RUNNER_TEMP/bin"; mkdir -p "$bin"; cd "$RUNNER_TEMP"
           f="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
-          curl -fsSL --retry 3 --retry-max-time 120 --connect-timeout 15 --max-time 120 \
+          curl -fsSL --retry 3 --retry-max-time 180 --connect-timeout 15 --max-time 90 \
             -o "$f" "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/$f"
           echo "$TRIVY_SHA256  $f" | sha256sum -c -
           tar -xzf "$f" -C "$bin" trivy
