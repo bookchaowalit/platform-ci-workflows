@@ -97,8 +97,10 @@ Each step's command input defaults to `auto`, which detects the tool from the fi
 - **pnpm**: the version comes from `packageManager` in `package.json`, or the `pnpm-version` input.
 - **Node lint**: `biome ci .` when `biome.json(c)` exists, else the `lint` script, else skipped with a warning.
 - **Node typecheck**: the `typecheck` script, else `tsc --noEmit` when `tsconfig.json` exists.
-- **Python install**: `uv sync --frozen --all-extras` with `uv.lock`; else `uv pip install -r` for
-  `requirements.txt` / `requirements-dev.txt`; else `uv pip install -e ".[dev]"`.
+- **Python install** uses `uv sync --locked --all-extras` when the checkout has `uv.lock`.
+  CI stops if the lockfile no longer matches the project metadata. Update it with `uv lock`.
+  With a requirements file, the workflow uses `uv pip install -r`. For a package without
+  those files it uses `uv pip install -e ".[dev]"`.
 - **Python lint**: `ruff check` and `ruff format --check` (`format-check: false` turns off the latter).
   A `ruff.toml` / `[tool.ruff]` in the repository decides the rule set.
 - **Python typecheck**: mypy when `[tool.mypy]` / `mypy.ini` exists, pyright when
