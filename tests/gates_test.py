@@ -1,7 +1,7 @@
-"""Run the coverage-gate and Test step scripts of ci-node.yml / ci-python.yml against
-crafted inputs, including the failure paths the reusable-workflow self-test cannot show.
+"""Run the Python install and coverage/test steps against crafted inputs,
+including failure paths the reusable-workflow self-test cannot show.
 
-Usage: python tests/gates_test.py   (needs PyYAML, node, and coverage.py on PATH)
+Usage: python tests/gates_test.py   (needs PyYAML, node, uv, and coverage.py)
 """
 
 import json
@@ -23,6 +23,7 @@ STEP_ENV = {
     ("ci-node.yml", "Coverage gate"): {"THRESHOLD"},
     ("ci-node.yml", "Test"): {"CMD", "PM", "REQUIRE_TESTS", "THRESHOLD"},
     ("ci-python.yml", "Coverage gate"): {"THRESHOLD"},
+    ("ci-python.yml", "Install dependencies"): {"CMD"},
     ("ci-python.yml", "Test"): {"CMD", "THRESHOLD"},
 }
 
@@ -120,6 +121,57 @@ def node_cases(tmp: pathlib.Path) -> None:
     check("node test+gate: stale committed summary does not satisfy the gate", run(gate, d, THRESHOLD="80"), False, "not found")
 
 
+def python_install_cases(tmp: pathlib.Path) -> None:
+    install = step("ci-python.yml", "Install dependencies")
+    manifest = (
+        '[project]\nname = "ci-lock-fixture"\nversion = "0.1.0"\n'
+        'requires-python = ">=3.12"\ndependencies = []\n'
+        '[tool.uv]\npackage = false\n'
+    )
+
+    def fixture(name: str, *, stale: bool = False) -> tuple[pathlib.Path, bytes]:
+        directory = tmp / name
+        directory.mkdir()
+        project = directory / "pyproject.toml"
+        project.write_text(manifest)
+        subprocess.run(
+            ["uv", "lock", "--offline", "--python", sys.executable],
+            cwd=directory,
+            check=True,
+            capture_output=True,
+        )
+        lock = (directory / "uv.lock").read_bytes()
+        if stale:
+            project.write_text(manifest.replace('"0.1.0"', '"0.2.0"'))
+        return directory, lock
+
+    def install_in(directory: pathlib.Path, command: str = "auto") -> subprocess.CompletedProcess:
+        return run(
+            install, directory, CMD=command, UV_OFFLINE="1", UV_PYTHON=sys.executable,
+            UV_PROJECT_ENVIRONMENT=str(directory / ".venv"),
+            GITHUB_ENV=str(directory / "github-env"), GITHUB_PATH=str(directory / "github-path"),
+        )
+
+    directory, lock = fixture("py-locked-current")
+    check("python install: current uv.lock is accepted", install_in(directory), True)
+    assert (directory / "uv.lock").read_bytes() == lock
+    assert (directory / "github-env").is_file()
+
+    directory, lock = fixture("py-locked-stale", stale=True)
+    check(
+        "python install: stale uv.lock is rejected",
+        install_in(directory), False, "needs to be updated",
+    )
+    assert (directory / "uv.lock").read_bytes() == lock
+
+    directory, lock = fixture("py-locked-custom", stale=True)
+    check(
+        "python install: explicit caller command retains control",
+        install_in(directory, "echo custom install"), True, "custom install",
+    )
+    assert (directory / "uv.lock").read_bytes() == lock
+
+
 def python_cases(tmp: pathlib.Path) -> None:
     gate = step("ci-python.yml", "Coverage gate")
     test = step("ci-python.yml", "Test")
@@ -160,13 +212,14 @@ def python_cases(tmp: pathlib.Path) -> None:
 
 
 def main() -> int:
-    # The Node cases call `node -e`; without node they could pass by falling through.
-    if shutil.which("node") is None:
-        print("FAIL  node is not on PATH")
-        return 1
+    for command in ("node", "uv"):
+        if shutil.which(command) is None:
+            print(f"FAIL  {command} is not on PATH")
+            return 1
     with tempfile.TemporaryDirectory() as t:
         tmp = pathlib.Path(t)
         node_cases(tmp)
+        python_install_cases(tmp)
         python_cases(tmp)
     print(f"\n{len(FAILURES)} failed" if FAILURES else "\nall gate cases passed")
     return 1 if FAILURES else 0
