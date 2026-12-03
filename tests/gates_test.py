@@ -36,6 +36,10 @@ def step(workflow: str, name: str) -> str:
     assert "${{" not in found["run"], f"{workflow} {name}: expression inside run:"
     assert set(found.get("env", {})) == STEP_ENV[(workflow, name)], f"{workflow} {name}: env keys changed"
     assert job["defaults"]["run"]["shell"] == "bash", f"{workflow}: default shell changed"
+    if name == "Test":
+        assert found.get("if") == "inputs.test-command != '' || inputs.coverage-threshold != ''", (
+            f"{workflow}: run the Test step whenever coverage is requested, including with an empty test command"
+        )
     return found["run"]
 
 

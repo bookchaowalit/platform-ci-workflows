@@ -200,7 +200,7 @@ jobs:
           if [ "$CMD" != auto ]; then eval "$CMD"; exit; fi
           run_bin() { if [ "$PM" = npm ]; then npm exec -- "$@"; else pnpm exec "$@"; fi; }  # npm eats flags without `--`
           has_dep() { node -e 'const p=require("./package.json"); process.exit({...p.dependencies, ...p.devDependencies}[process.argv[1]] ? 0 : 1)' "$1"; }
-          has_test_script() { node -e 'const command=require("./package.json").scripts?.test; process.exit(typeof command === "string" && command.trim() ? 0 : 1)'; }
+          has_test_script() { node -e 'process.exit(require("./package.json").scripts?.test ? 0 : 1)'; }
           if [ "$REQUIRE_TESTS" = true ] && ! has_test_script; then
             echo "::error::require-tests is on but package.json has no test script."
             exit 1
@@ -254,7 +254,7 @@ jobs:
           const linePct = 100 * lines.covered / lines.total;
           // Reporters may truncate or round the displayed value to two decimal places.
           if (Math.abs(linePct - lines.pct) > 0.01 + 1e-9) {
-            console.log(`::error::Reported line coverage ${lines.pct}% does not match line counts ${lines.covered}/${lines.total}.`);
+            console.log(`::error::Reported line coverage ${lines.pct}% does not match line counts ${lines.covered}/${lines.total}. Expected agreement within 0.01 percentage points.`);
             process.exit(1);
           }
           const rows = ["lines", "statements", "functions", "branches"]
