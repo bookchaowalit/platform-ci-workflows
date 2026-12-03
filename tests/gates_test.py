@@ -59,9 +59,9 @@ def check(label: str, result: subprocess.CompletedProcess, ok: bool, expect: str
         print(f"      rc={result.returncode}, expected {'0' if ok else 'non-zero'} and {expect!r}\n{out}")
 
 
-def node_summary(d: pathlib.Path, pct: float, total: int = 10) -> None:
+def node_summary(d: pathlib.Path, pct: float, total: int = 10_000, *, covered: int | None = None) -> None:
     (d / "coverage").mkdir(exist_ok=True)
-    metric = {"total": total, "covered": round(total * pct / 100), "pct": pct}
+    metric = {"total": total, "covered": round(total * pct / 100) if covered is None else covered, "pct": pct}
     data = {"total": {k: metric for k in ("lines", "statements", "functions", "branches")}}
     (d / "coverage" / "coverage-summary.json").write_text(json.dumps(data))
 
@@ -82,8 +82,17 @@ def node_cases(tmp: pathlib.Path) -> None:
     check("node gate: 81% vs 80 passes without notice", run(gate, d, THRESHOLD="80"), True, "meets", forbid="::notice::")
     d = case("ratchet"); node_summary(d, 92.5)
     check("node gate: 92.5% vs 80 passes with ratchet notice", run(gate, d, THRESHOLD="80"), True, "raise coverage-threshold to 92")
-    d = case("below"); node_summary(d, 33.33)
+    d = case("below"); node_summary(d, 33.33, total=3)
     check("node gate: 33.33% vs 90 fails", run(gate, d, THRESHOLD="90"), False, "is below the 90% threshold")
+    d = case("inconsistent"); node_summary(d, 90.0, total=100, covered=40)
+    check("node gate: a contradictory percentage fails", run(gate, d, THRESHOLD="80"),
+          False, "does not match line counts")
+    d = case("round-up"); node_summary(d, 80.0, total=30_000, covered=23_999)
+    check("node gate: a reported 80% cannot round counts up to the threshold", run(gate, d, THRESHOLD="80"),
+          False, "is below the 80% threshold")
+    d = case("exact"); node_summary(d, 80.0, total=5, covered=4)
+    check("node gate: exact line ratio meets the threshold", run(gate, d, THRESHOLD="80"), True,
+          "meets the 80% threshold", forbid="::notice::")
     d = case("missing")
     check("node gate: missing summary fails", run(gate, d, THRESHOLD="80"), False, "not found")
     d = case("zero"); node_summary(d, 100.0, total=0)
@@ -92,7 +101,7 @@ def node_cases(tmp: pathlib.Path) -> None:
         ("missing-percentage", {"pct": None}),
         ("non-numeric-percentage", {"pct": "Unknown"}),
         ("out-of-range-percentage", {"pct": 101}),
-        ("invalid-line-count", {"covered": 11}),
+        ("invalid-line-count", {"covered": 10_001}),
     ):
         d = case(label)
         node_summary(d, 85.0)
@@ -109,6 +118,20 @@ def node_cases(tmp: pathlib.Path) -> None:
     d = case("require")
     check("node test: require-tests without test script fails",
           run(test, d, CMD="auto", PM="npm", REQUIRE_TESTS="true", THRESHOLD=""), False, "require-tests is on")
+    d = case("coverage-require")
+    (d / "package.json").write_text(json.dumps({"devDependencies": {"vitest": "0.0.0-fixture"}}))
+    bin_dir = d / "bin"
+    bin_dir.mkdir()
+    npm = bin_dir / "npm"
+    npm.write_text("#!/bin/sh\necho 'fixture runner executed'\n")
+    npm.chmod(0o755)
+    path = f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
+    check("node test: coverage auto runner cannot bypass require-tests",
+          run(test, d, CMD="auto", PM="npm", REQUIRE_TESTS="true", THRESHOLD="80", PATH=path),
+          False, "require-tests is on", forbid="fixture runner executed")
+    check("node test: coverage auto runner works without a script when require-tests is off",
+          run(test, d, CMD="auto", PM="npm", REQUIRE_TESTS="false", THRESHOLD="80", PATH=path),
+          True, "fixture runner executed")
     d = case("warn")
     check("node test: no test script only warns by default",
           run(test, d, CMD="auto", PM="npm", REQUIRE_TESTS="false", THRESHOLD=""), True, "tests skipped")
@@ -119,6 +142,10 @@ def node_cases(tmp: pathlib.Path) -> None:
     check("node test: custom test-command runs with the gate on",
           run(test, d, CMD="true", PM="npm", REQUIRE_TESTS="false", THRESHOLD="80"), True)
     check("node test+gate: stale committed summary does not satisfy the gate", run(gate, d, THRESHOLD="80"), False, "not found")
+    d = case("disabled"); node_summary(d, 100.0)
+    check("node test: coverage cannot be required with an empty test command",
+          run(test, d, CMD="", PM="npm", REQUIRE_TESTS="false", THRESHOLD="80"),
+          False, "coverage-threshold requires tests")
 
 
 def python_install_cases(tmp: pathlib.Path) -> None:
@@ -209,6 +236,9 @@ def python_cases(tmp: pathlib.Path) -> None:
     d = case("stale", 4)
     check("python test: custom test-command runs with the gate on", run(test, d, CMD="true", THRESHOLD="80"), True)
     check("python test+gate: stale .coverage does not satisfy the gate", run(gate, d, THRESHOLD="80"), False, "no coverage data")
+    d = case("disabled", 4)
+    check("python test: coverage cannot be required with an empty test command",
+          run(test, d, CMD="", THRESHOLD="80"), False, "coverage-threshold requires tests")
 
 
 def main() -> int:

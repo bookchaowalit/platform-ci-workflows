@@ -194,11 +194,15 @@ jobs:
           fi
 
       - name: Test
-        if: inputs.test-command != ''
+        if: inputs.test-command != '' || inputs.coverage-threshold != ''
         env:
           CMD: ${{ inputs.test-command }}
           THRESHOLD: ${{ inputs.coverage-threshold }}
         run: |
+          if [ -z "$CMD" ]; then
+            echo "::error::coverage-threshold requires tests. Set test-command to auto or a command."
+            exit 1
+          fi
           # Committed or stale coverage data must not satisfy the gate.
           if [ -n "$THRESHOLD" ]; then rm -f .coverage .coverage.*; fi
           if [ "$CMD" != auto ]; then eval "$CMD"; exit; fi
