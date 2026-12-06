@@ -222,6 +222,36 @@ Pilot: `finance-accounts-api/docs/runbooks/cd-pilot.md` (verify mode). For Verce
 `"git": {"deploymentEnabled": {"main": false}}` in `vercel.json`. `vars.CD_DEPLOY` keeps the job
 off until the owner turns it on. The runner needs `curl` and `jq` (GitHub-hosted images have both).
 
+## Adoption report
+
+[`scripts/adoption_report.py`](scripts/adoption_report.py) lists every call of a workflow here
+(`jobs.*.uses`, with or without a `# vX.Y.Z` comment) per repository, workflow file and job, with
+the `with:` / `secrets:` keys passed, resolves each pinned SHA to its release tag and says whether
+the pinned workflow file differs from the latest release. Callers on an older tag whose file is
+unchanged count as current. Markdown on stdout, `--json` for the full inventory.
+
+```bash
+# Offline, from the hub's clones (reads origin/HEAD of each clone; git fetch them first):
+python3 scripts/adoption_report.py --clones ~/code/bookchaowalit-empire/repositories --markdown report.md
+# From GitHub (token in GITHUB_TOKEN or GH_TOKEN):
+python3 scripts/adoption_report.py --github bookchaowalit --github bookchaowalit-website --json report.json
+```
+
+[`adoption-report.yml`](.github/workflows/adoption-report.yml) runs it every Monday over all owner
+accounts with `--public-only` and posts the result to the job summary and a 90-day artifact. This
+repository is public, so that report names public repositories only; private ones are counted,
+never listed. It needs the secret `ADOPTION_REPORT_TOKEN`, a fine-grained token with "Public
+repositories (read-only)" access; without it the job skips with a notice.
+
+The full inventory, private repositories included, comes from the `--clones` command above on the
+owner's machine. Keep that output local: do not paste it into issues, pull requests or anything
+public. `--public-only` refuses `--clones`, because a clone does not say whether its repository is
+private. A repository found by both sources is counted once, from GitHub; if GitHub cannot read it,
+the clone snapshot is used and the Skipped list says so. GitHub files are read at one commit (the
+default branch resolved to its SHA), and a workflow file that is not UTF-8 is listed as skipped.
+The summary counts untagged pins both per repository and per call. Tests:
+`tests/adoption_test.py` (self-test job `adoption-tests`).
+
 ## Versioning
 
 - Tags `v1.x.y` are immutable; `v1` moves to the latest `v1.x.y`. Callers pin a SHA.

@@ -49,5 +49,5 @@ Sentry waiver: nothing here runs as a service; the workflows run inside callers'
 ## Measures
 
 - `self-test.yml` green on `main` (target: always).
-- Callers on the latest release of each workflow they use (the R4 adoption report covers the
-  design-floor job).
+- Callers run the latest workflow file of each workflow they use: the weekly adoption report
+  (`adoption-report.yml`, `scripts/adoption_report.py`) counts them per workflow.

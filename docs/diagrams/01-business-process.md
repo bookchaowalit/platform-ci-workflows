@@ -74,10 +74,13 @@ Sources: `.github/workflows/ci-node.yml`, `.github/workflows/ci-python.yml`, `.g
 | `security.yml` | 328 | v1.6.6 (325 จุดเรียก) | ไม่ | ไม่ต่าง |
 | `ci-node.yml` | 170 | v1.1.1 (167) | ไม่ | ไม่ต่าง |
 | `ci-python.yml` | 123 | v1.1.1 (128); v1.6.9 (19) | ส่วนน้อย | ต่าง (แก้ uv cache ใน v1.6.7–v1.6.9) |
-| `image-scan.yml` | 55 | v1.6.3 (54) | ไม่ | [ต้องตรวจ] |
-| `design-floor.yml` | 11 | v1.5.11 | ไม่ | [ต้องตรวจ] |
-| `deploy-railway.yml` | 2 | v1.3.0 | ไม่ | [ต้องตรวจ] |
-| `deploy-vercel.yml` | 0 บน `main` ของทุก repo (web-starter จะเป็น caller แรกเมื่อ commit ของ G2 ที่นั่นลง `main`) | v1.6.6 | — |
+| `image-scan.yml` | 55 | v1.6.3 (54) | ไม่ | 1 repo ต่าง |
+| `design-floor.yml` | 11 | v1.5.11 | ไม่ | ไม่ต่าง |
+| `deploy-railway.yml` | 2 | v1.3.0 | ไม่ | ไม่ต่าง |
+
+| `deploy-vercel.yml` | 0 ตอนร่าง; 1 (web-starter) ตั้งแต่ 2026-12-06 | v1.6.6 | ใช่ | ไม่ต่าง |
+
+รันอัตโนมัติครั้งแรกด้วย `scripts/adoption_report.py --clones` 2026-12-06: 329 repo; `ci-python.yml` 106 จาก 123 repo รันไฟล์ที่ต่างจาก v1.6.9 (ยังไม่ได้ fix uv cache ของ v1.6.7–v1.6.9); `ci-node.yml` 3, `image-scan.yml` 1, `security.yml` 1 repo ต่าง
 
 **2. เกณฑ์ออก v2**
 
@@ -116,9 +119,9 @@ flowchart TD
 | G1 | `deploy-vercel.yml` มีแล้วแต่ยังไม่มี caller ใช้ → owner อนุมัติใช้ภายใต้ D9; owner ตัดสิน 2026-11-28: อนุมัติให้ใช้ เป็นตัว gate deploy หลัง CI ผ่านของ web-starter (G2 ที่นั่น); ก่อนใช้ต้องปิด Vercel Git auto-deploy ของ `main` (`git.deploymentEnabled.main: false` ใน `vercel.json`) ไม่งั้น push เข้า `main` ยัง deploy ก่อน CI ผ่านและอาจ deploy ซ้ำ (ตาม `deploy-vercel.yml:7-8`) | done | claude | web-starter `.github/workflows/ci.yml` job `deploy` (`needs: [web, security, design-floor]`, gated by `vars.CD_DEPLOY`) + `vercel.json`; `README.md` deploy-vercel row (web-starter main 0b39fba, CI run 47673725629: deploy-config + deploy skipped as designed, 2026-12-06) |
 | G2 | runner ของ private repo ไม่มี Docker: `services:` containers, Testcontainers, ZAP ยังไม่รองรับ → เฟสถัดไป | todo | owner | `README.md` §Where jobs run; ADR-0003 ใน architecture-docs |
 | G3 | design floor ของ private repo ยังรันแบบ local report (runner image ไม่มี library ของ Chromium) → รันใน CI ด้วย runner self-hosted และ `install-browser-deps: false` | todo | claude | `README.md` §Design floor (Private repositories) |
-| G4 | ยังไม่รู้ว่า callers ทุกตัวอยู่บน release ล่าสุดหรือไม่ จาก repo นี้ → callers อยู่บน release ล่าสุดของแต่ละ workflow | doing | claude | `PRODUCT.md` §Measures (R4 adoption report ครอบคลุมเฉพาะ job design-floor) |
+| G4 | ยังไม่รู้ว่า callers ทุกตัวอยู่บน release ล่าสุดหรือไม่ จาก repo นี้ → callers อยู่บน release ล่าสุดของแต่ละ workflow | doing | claude | `PRODUCT.md` §Measures; adoption report (`scripts/adoption_report.py`) วัดได้ทุก workflow แล้ว 2026-12-06: ครั้งแรก `ci-python.yml` 106 repo รันไฟล์เก่า (§To-Be) |
 | G5 | README ยังอธิบาย runner บน Railway ขณะที่ `PRODUCT.md` พูดถึง self-hosted pool → เอกสารตรงกับ runner ที่ใช้จริง | todo | claude | `README.md` §Where jobs run; `PRODUCT.md` §Positioning |
-| G6 | ไม่มี To-Be ของกระบวนการ (เช่น adoption report ครบทุก workflow, เกณฑ์ปล่อย v2) → owner กำหนด; owner ตัดสิน 2026-11-28: claude ร่าง To-Be (รายงานว่าแต่ละ workflow มี caller กี่ repo, เกณฑ์ออก v2) แล้ว owner อนุมัติ; owner อนุมัติร่าง 2026-12-06 (§To-Be); เหลือสร้าง adoption report อัตโนมัติ | todo | claude | ไม่มีใน `PRODUCT.md` / `README.md` |
+| G6 | ไม่มี To-Be ของกระบวนการ (เช่น adoption report ครบทุก workflow, เกณฑ์ปล่อย v2) → owner กำหนด; owner ตัดสิน 2026-11-28: claude ร่าง To-Be (รายงานว่าแต่ละ workflow มี caller กี่ repo, เกณฑ์ออก v2) แล้ว owner อนุมัติ; owner อนุมัติร่าง 2026-12-06 (§To-Be); adoption report สร้างแล้ว 2026-12-06 (`scripts/adoption_report.py`, `tests/adoption_test.py`, `.github/workflows/adoption-report.yml` รายสัปดาห์); job รายสัปดาห์รายงานเฉพาะ public repo (`--public-only`) เพราะ repo นี้ public; inventory ครบรวม private รันจาก clone ในเครื่อง owner ไม่เผยแพร่; เหลือ owner ตั้ง secret `ADOPTION_REPORT_TOKEN` (fine-grained, Public repositories read-only) | doing | claude | ไม่มีใน `PRODUCT.md` / `README.md` |
 | G7 | ทาง `no` ใน As-Is รวม CI ไม่ผ่าน, รันนอก `main` และ `CD_DEPLOY` ไม่เป็น `true` ไว้ด้วยกัน แต่ผลต่างกัน (เปิด Wait for CI แล้ว CI ไม่ผ่าน Railway ไม่ deploy) → แยกกรณีเมื่อแก้ diagram (Codex review 2026-11-28, จดไว้แทนการวาดใหม่ตามที่ owner สั่ง) | todo | claude | `.github/workflows/deploy-railway.yml` |
 | G8 | As-Is บอกว่าตรวจ deployment record "ทุก run" แต่ถ้า branch tip เปลี่ยนแล้ว ทั้ง Railway และ Vercel จบด้วย `skipped` โดยไม่ตรวจหรือ smoke → เขียนให้ตรง (Codex review 2026-11-28, จดไว้แทนการวาดใหม่ตามที่ owner สั่ง) | todo | claude | `.github/workflows/deploy-railway.yml`; `.github/workflows/deploy-vercel.yml` |
 | G9 | smoke test ใช้ `curl -fsS` จึงรับ redirect (302) ได้ถ้าไม่ตั้ง `health-expect` และ `commit-url` รับ SHA prefix 7 ตัว (P3) → อธิบายตามจริง (Codex review 2026-11-28, จดไว้แทนการวาดใหม่ตามที่ owner สั่ง) | todo | claude | `.github/workflows/deploy-*.yml` |

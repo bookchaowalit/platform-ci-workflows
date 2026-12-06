@@ -1,0 +1,82 @@
+# Weekly adoption report (G6): which repositories call each reusable workflow here, at which
+# release, and whether the file they run differs from the latest release
+# (scripts/adoption_report.py). The report goes to the job summary and a 90-day artifact; it never
+# fails on stale callers.
+#
+# This repository is public, so the job summary and artifact are public: the report covers PUBLIC
+# repositories only (--public-only; private ones are counted, never named). The full inventory with
+# private repositories is run locally from the hub's clones and is not published (README
+# "Adoption report").
+#
+# Needs the secret ADOPTION_REPORT_TOKEN: a fine-grained token with "Public repositories
+# (read-only)" access, which reads public repositories of every owner. The workflow's own
+# GITHUB_TOKEN would hit its rate limit on ~350 repositories, so without the secret the job skips
+# with a notice.
+name: adoption-report
+
+on:
+  schedule:
+    - cron: "17 1 * * 1" # Monday 08:17 Asia/Bangkok
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: adoption-report
+  cancel-in-progress: false
+
+env:
+  OWNERS: >-
+    bookchaowalit bookchaowalit-agency bookchaowalit-ai bookchaowalit-ar bookchaowalit-backend
+    bookchaowalit-desktop bookchaowalit-game bookchaowalit-mobile bookchaowalit-products
+    bookchaowalit-startup bookchaowalit-vr bookchaowalit-website
+
+jobs:
+  report:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      # renovate: datasource=pypi depName=uv
+      UV_VERSION: "0.13.1"
+      # renovate: datasource=pypi depName=pyyaml
+      PYYAML_VERSION: "6.0.3"
+    steps:
+      - name: Check the token
+        id: token
+        env:
+          HAS_TOKEN: ${{ secrets.ADOPTION_REPORT_TOKEN != '' }}
+        run: |
+          if [ "$HAS_TOKEN" != true ]; then
+            echo "::notice title=Adoption report skipped::set the ADOPTION_REPORT_TOKEN secret (fine-grained, Public repositories read-only)"
+            echo "### Adoption report skipped: ADOPTION_REPORT_TOKEN is not set" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "ok=$HAS_TOKEN" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.token.outputs.ok == 'true'
+        with:
+          fetch-depth: 0 # release tags and history for the file comparison
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        if: steps.token.outputs.ok == 'true'
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.13"
+      - name: Build the report
+        if: steps.token.outputs.ok == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.ADOPTION_REPORT_TOKEN }}
+        run: |
+          args=()
+          for owner in $OWNERS; do args+=(--github "$owner"); done
+          uv run --no-project --with "pyyaml==$PYYAML_VERSION" python scripts/adoption_report.py "${args[@]}" --public-only \
+            --json adoption-report.json --markdown adoption-report.md > /dev/null
+          cat adoption-report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.token.outputs.ok == 'true'
+        with:
+          name: adoption-report
+          path: |
+            adoption-report.json
+            adoption-report.md
+          retention-days: 90

@@ -72,6 +72,27 @@ jobs:
       - name: Gate script tests
         run: uv run --no-project --with "pyyaml==$PYYAML_VERSION" --with "coverage==$COVERAGE_VERSION" python tests/gates_test.py
 
+  adoption-tests:
+    # scripts/adoption_report.py against throwaway git histories and a GitHub API stub:
+    # tests/adoption_test.py.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      # renovate: datasource=pypi depName=uv
+      UV_VERSION: "0.13.1"
+      # renovate: datasource=pypi depName=pyyaml
+      PYYAML_VERSION: "6.0.3"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.13"
+      - name: Adoption report tests
+        run: uv run --no-project --with "pyyaml==$PYYAML_VERSION" python tests/adoption_test.py
+
   deploy-tests:
     # Every step script of deploy-railway.yml / deploy-vercel.yml against a local API stub:
     # tests/deploy_test.py (a deploy cannot be exercised for real from here).
