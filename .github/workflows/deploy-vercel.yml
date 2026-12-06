@@ -6,7 +6,8 @@
 # Vercel clones the commit itself: no `vercel deploy` from a working tree (owner decision D9).
 # Turn Vercel's own Git deploys of main off in the project (vercel.json
 # `"git": {"deploymentEnabled": {"main": false}}`), otherwise main deploys twice and before CI.
-# Not adopted by any repository yet: a project moves to it only with the owner's OK (D9).
+# Approved for the web-starter template (owner OK 2026-11-28, D9), gated by vars.CD_DEPLOY;
+# other projects move to it only with the owner's OK.
 #
 # Caller example:
 #   deploy:

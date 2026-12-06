@@ -2,7 +2,7 @@
 
 platform-ci-workflows คือชุด reusable GitHub Actions workflows (`workflow_call`) ที่ repository ของ owner เรียกใช้โดย pin commit SHA เพื่อได้ CI, security scan, deploy verification และ design-floor check ชุดเดียวกัน แทนการ copy CI ไปทุก repo; client repositories ไม่ใช้
 
-Last reviewed: 2026-11-28 · commit `493a7f5`
+Last reviewed: 2026-12-06 · base commit `e72de86`
 
 ## As-Is (จากโค้ดวันนี้)
 
@@ -51,23 +51,80 @@ Sources: `.github/workflows/ci-node.yml`, `.github/workflows/ci-python.yml`, `.g
 
 - `PRODUCT.md` §Measures: `self-test.yml` เขียวบน `main` เสมอ; callers อยู่บน release ล่าสุดของแต่ละ workflow ที่ใช้
 - `PRODUCT.md` §Product Purpose: release ใหม่ต้องไม่ทำ caller พังเงียบ ๆ
-- `README.md`: `deploy-vercel.yml` "Approved by the owner 2026-11-28 for web-starter; not adopted yet"; `services:` containers, Testcontainers และ ZAP บน runner ที่ไม่มี Docker "deferred to a later phase"; design floor ของ private repo รอให้ runner image มี library ของ Chromium
+- `README.md`: `deploy-vercel.yml` อนุมัติ 2026-11-28 สำหรับ web-starter; caller ที่ v1.6.6 (gate ด้วย `vars.CD_DEPLOY`) เพิ่มใน web-starter 2026-12-06 (G1 ยัง doing จนกว่าตรวจบน `main` ของ web-starter) ยังไม่มี repo ที่ deploy ผ่านมันจริง; `services:` containers, Testcontainers และ ZAP บน runner ที่ไม่มี Docker "deferred to a later phase"; design floor ของ private repo รอให้ runner image มี library ของ Chromium
 
 ไม่มี To-Be diagram ของกระบวนการทั้งหมดที่เขียนไว้ เป้าข้างบนเป็นรายการ ไม่ใช่ flow ใหม่
+
+### ร่าง To-Be: adoption report และเกณฑ์ออก v2 (G6, รอ owner อนุมัติ)
+
+> **Draft ready, owner to approve.** claude ร่างตาม owner decision 2026-11-28; ยังไม่ลงมือสร้าง report หรือออก v2 จนกว่า owner อนุมัติ
+
+**1. Adoption report: แต่ละ workflow มี caller กี่ repo และอยู่ release ไหน**
+
+- อ่านจาก commit ปัจจุบันของ default branch ของทุก repo (`git show origin/HEAD:...` ใน clone ของ hub หรือ GitHub API) ไม่ใช่ไฟล์ใน checkout ที่อาจอยู่ branch อื่น: parse YAML ทุกไฟล์ใน `.github/workflows/` แล้วเอา `jobs.*.uses` ที่ขึ้นต้นด้วย `bookchaowalit/platform-ci-workflows/.github/workflows/` (ไม่พึ่ง comment `# <tag>` เพราะบาง caller ไม่มี)
+- แยก workflow กับ SHA จาก `uses` แล้ว resolve SHA กับ release tag ของ repo นี้ (`git tag --points-at`); SHA ที่ไม่ตรง tag ใด = "untagged pin"
+- เก็บ inventory ต่อจุดเรียก: repo, ไฟล์ workflow, job ID ของ caller, workflow ที่เรียก, SHA, release, และ key ใน `with:` / `secrets:` ที่ส่ง เพื่อให้รู้ว่า caller ไหนได้รับผลจากการเปลี่ยน input หรือ default
+- นับต่อ workflow: จำนวน repo, จำนวนต่อ release, กี่ repo pin SHA ที่ไม่มี tag และแยกสองคำถาม: (ก) tag ห่างจากล่าสุดกี่ release (ข) ไฟล์ workflow นั้นต่างจากล่าสุดหรือไม่ (`git diff <sha> <latest> -- <wf>`) caller ที่ไฟล์เหมือนล่าสุดไม่นับว่าค้างอัปเดต
+- ออกเป็น Markdown + JSON รายสัปดาห์ (รันใน CI ของ repo นี้หรือ `platform-ops-cli`) แทนรายงาน R4 ที่ครอบคลุมแค่ design-floor; ตัวเลข "callers on the latest release" ใน `PRODUCT.md` §Measures มาจากรายงานนี้ (ปิด G4 ได้)
+
+ภาพแรกจาก clone ในเครื่อง 2026-12-06 (นับครั้งเดียวด้วย grep รวม pin ที่ไม่มี comment, ยังไม่ใช่รายงานอัตโนมัติ, release ล่าสุด `v1.6.9`):
+
+| workflow | repo ที่เรียก | release ที่ใช้มากสุด | tag ล่าสุด? | ไฟล์ต่างจาก v1.6.9? |
+|---|---|---|---|---|
+| `security.yml` | 328 | v1.6.6 (325 จุดเรียก) | ไม่ | ไม่ต่าง |
+| `ci-node.yml` | 170 | v1.1.1 (167) | ไม่ | ไม่ต่าง |
+| `ci-python.yml` | 123 | v1.1.1 (128); v1.6.9 (19) | ส่วนน้อย | ต่าง (แก้ uv cache ใน v1.6.7–v1.6.9) |
+| `image-scan.yml` | 55 | v1.6.3 (54) | ไม่ | [ต้องตรวจ] |
+| `design-floor.yml` | 11 | v1.5.11 | ไม่ | [ต้องตรวจ] |
+| `deploy-railway.yml` | 2 | v1.3.0 | ไม่ | [ต้องตรวจ] |
+| `deploy-vercel.yml` | 0 บน `main` ของทุก repo (web-starter จะเป็น caller แรกเมื่อ commit ของ G2 ที่นั่นลง `main`) | v1.6.6 | — |
+
+**2. เกณฑ์ออก v2**
+
+ออก `v2.0.0` ได้เฉพาะเมื่อมีการเปลี่ยนที่ทำ caller พังหรือเปลี่ยนผลโดยไม่ต้องแก้ caller อย่างน้อยหนึ่งข้อ:
+
+- ลบหรือเปลี่ยนชื่อ input, secret หรือ output; เพิ่ม input หรือ secret ที่ `required: true`; เปลี่ยน input หรือ secret ที่ไม่บังคับให้บังคับ; เปลี่ยนชนิด input
+- เปลี่ยนค่า default ที่ทำให้ gate เข้มขึ้นหรือหลวมลง (เช่น coverage threshold, runner default, `allowed-ref`)
+- ลบหรือเปลี่ยนชื่อ workflow หรือ job ภายในที่สร้าง check ที่ caller เห็น (ชื่อ check ที่ branch protection หรือ ruleset ของ caller อาจบังคับ)
+
+และต้องผ่านเงื่อนไขทั้งหมด:
+
+1. adoption report ข้างบนรันอัตโนมัติแล้ว จึงรู้ว่ากี่ repo ได้รับผลกระทบ
+2. ประกาศล่วงหน้าอย่างน้อย 30 วัน: เปิด issue ในทุก repo ที่ inventory ระบุว่าได้รับผลกระทบเสมอ (caller ที่ pin SHA เก่าไม่เห็น warning จาก release ใหม่) และใน v1.x ถัดไปให้ workflow พิมพ์ `::warning` เมื่อ caller ใช้ input / secret ที่จะหาย หรือทุก run ถ้าการเปลี่ยนไม่ได้ลบอะไร
+3. migration note ใน `README.md` (ก่อน/หลัง ต่อ input) และ `self-test.yml` เขียวทั้ง v1 และ v2
+4. v1 ได้ security fix ต่ออีก 90 วันหลังออก v2
+5. owner อนุมัติการออก v2 แต่ละครั้ง
+
+การเปลี่ยนอื่น (เพิ่ม input แบบ optional, แก้ bug, อัปเดต tool) อยู่ใน v1.x ตามเดิม
+
+```mermaid
+flowchart TD
+  CH["proposed change"] --> BRK{"removes/renames input, secret, output; new or newly required input or secret; changed default; removed/renamed caller-visible check?"}
+  BRK -->|no| V1["release v1.x (minor / patch)"]
+  BRK -->|yes| REP["inventory: which callers (repo, job, keys) are hit"]
+  REP --> DEP[">= 30 days notice: issue in every affected repo + v1.x ::warning"]
+  DEP --> MIG["README migration note + self-test green on v1 and v2"]
+  MIG --> OK{"owner approves?"}
+  OK -->|no| HOLD["keep v1 only"]
+  OK -->|yes| V2["tag v2.0.0; v1 security fixes for 90 days"]
+```
 
 ## Gap
 
 | ID | As-Is → To-Be | Status | Owner | Evidence |
 |---|---|---|---|---|
-| G1 | `deploy-vercel.yml` มีแล้วแต่ยังไม่มี caller ใช้ → owner อนุมัติใช้ภายใต้ D9; owner ตัดสิน 2026-11-28: อนุมัติให้ใช้ เป็นตัว gate deploy หลัง CI ผ่านของ web-starter (G2 ที่นั่น); ก่อนใช้ต้องปิด Vercel Git auto-deploy ของ `main` (`git.deploymentEnabled.main: false` ใน `vercel.json`) ไม่งั้น push เข้า `main` ยัง deploy ก่อน CI ผ่านและอาจ deploy ซ้ำ (ตาม `deploy-vercel.yml:7-8`) | todo | claude | `README.md` workflow table (deploy-vercel row) |
+| G1 | `deploy-vercel.yml` มีแล้วแต่ยังไม่มี caller ใช้ → owner อนุมัติใช้ภายใต้ D9; owner ตัดสิน 2026-11-28: อนุมัติให้ใช้ เป็นตัว gate deploy หลัง CI ผ่านของ web-starter (G2 ที่นั่น); ก่อนใช้ต้องปิด Vercel Git auto-deploy ของ `main` (`git.deploymentEnabled.main: false` ใน `vercel.json`) ไม่งั้น push เข้า `main` ยัง deploy ก่อน CI ผ่านและอาจ deploy ซ้ำ (ตาม `deploy-vercel.yml:7-8`) | doing | claude | web-starter `.github/workflows/ci.yml` job `deploy` (`needs: [web, security, design-floor]`, gated by `vars.CD_DEPLOY`) + `vercel.json`; `README.md` deploy-vercel row (2026-12-06; เป็น done เมื่อ job `deploy` และ `vercel.json` อยู่บน `main` ของ web-starter และตรวจแล้ว) |
 | G2 | runner ของ private repo ไม่มี Docker: `services:` containers, Testcontainers, ZAP ยังไม่รองรับ → เฟสถัดไป | todo | owner | `README.md` §Where jobs run; ADR-0003 ใน architecture-docs |
 | G3 | design floor ของ private repo ยังรันแบบ local report (runner image ไม่มี library ของ Chromium) → รันใน CI ด้วย runner self-hosted และ `install-browser-deps: false` | todo | claude | `README.md` §Design floor (Private repositories) |
 | G4 | ยังไม่รู้ว่า callers ทุกตัวอยู่บน release ล่าสุดหรือไม่ จาก repo นี้ → callers อยู่บน release ล่าสุดของแต่ละ workflow | doing | claude | `PRODUCT.md` §Measures (R4 adoption report ครอบคลุมเฉพาะ job design-floor) |
 | G5 | README ยังอธิบาย runner บน Railway ขณะที่ `PRODUCT.md` พูดถึง self-hosted pool → เอกสารตรงกับ runner ที่ใช้จริง | todo | claude | `README.md` §Where jobs run; `PRODUCT.md` §Positioning |
-| G6 | ไม่มี To-Be ของกระบวนการ (เช่น adoption report ครบทุก workflow, เกณฑ์ปล่อย v2) → owner กำหนด; owner ตัดสิน 2026-11-28: claude ร่าง To-Be (รายงานว่าแต่ละ workflow มี caller กี่ repo, เกณฑ์ออก v2) แล้ว owner อนุมัติ | todo | claude | ไม่มีใน `PRODUCT.md` / `README.md` |
+| G6 | ไม่มี To-Be ของกระบวนการ (เช่น adoption report ครบทุก workflow, เกณฑ์ปล่อย v2) → owner กำหนด; owner ตัดสิน 2026-11-28: claude ร่าง To-Be (รายงานว่าแต่ละ workflow มี caller กี่ repo, เกณฑ์ออก v2) แล้ว owner อนุมัติ; draft ready, owner to approve (2026-12-06, §ร่าง To-Be) | todo | claude | ไม่มีใน `PRODUCT.md` / `README.md` |
 | G7 | ทาง `no` ใน As-Is รวม CI ไม่ผ่าน, รันนอก `main` และ `CD_DEPLOY` ไม่เป็น `true` ไว้ด้วยกัน แต่ผลต่างกัน (เปิด Wait for CI แล้ว CI ไม่ผ่าน Railway ไม่ deploy) → แยกกรณีเมื่อแก้ diagram (Codex review 2026-11-28, จดไว้แทนการวาดใหม่ตามที่ owner สั่ง) | todo | claude | `.github/workflows/deploy-railway.yml` |
 | G8 | As-Is บอกว่าตรวจ deployment record "ทุก run" แต่ถ้า branch tip เปลี่ยนแล้ว ทั้ง Railway และ Vercel จบด้วย `skipped` โดยไม่ตรวจหรือ smoke → เขียนให้ตรง (Codex review 2026-11-28, จดไว้แทนการวาดใหม่ตามที่ owner สั่ง) | todo | claude | `.github/workflows/deploy-railway.yml`; `.github/workflows/deploy-vercel.yml` |
 | G9 | smoke test ใช้ `curl -fsS` จึงรับ redirect (302) ได้ถ้าไม่ตั้ง `health-expect` และ `commit-url` รับ SHA prefix 7 ตัว (P3) → อธิบายตามจริง (Codex review 2026-11-28, จดไว้แทนการวาดใหม่ตามที่ owner สั่ง) | todo | claude | `.github/workflows/deploy-*.yml` |
+| G10 | `deploy-vercel.yml` smoke test ตรวจแค่ `health-url` ตอบ 2xx ไม่ได้ยืนยันว่า production domain ชี้ deployment ใหม่ เมื่อ Vercel ปิด auto-assign (เช่น หลัง Instant Rollback) deploy ใหม่ READY แต่ domain ยังเสิร์ฟของเก่าและ job ยังเขียว → ตรวจ alias ของ production domain ว่าเป็น deployment ID ใหม่ก่อนรายงานผ่าน (Codex review 2026-12-06) | todo | claude | `.github/workflows/deploy-vercel.yml` steps Wait / Smoke test |
+| G11 | smoke test ใช้ `curl -fsS` ซึ่งไม่ล้มกับ 3xx เมื่อไม่ตั้ง `health-expect` (ซ้ำกับ G9 ฝั่ง Vercel) → ตรวจ status 2xx โดยตรงหรือ `--location` แล้วตรวจปลายทาง (Codex review 2026-12-06) | todo | claude | `.github/workflows/deploy-vercel.yml` step Smoke test |
+| G12 | step Record the live deployment เอา production `READY` ล่าสุด ซึ่งอาจเป็น build ที่ staged แต่ไม่เคยรับ traffic → rollback hint ควรชี้ deployment ที่ production domain ชี้อยู่จริง (Codex review 2026-12-06) | todo | claude | `.github/workflows/deploy-vercel.yml` step Record the live deployment |
 
 ## Open questions
 
