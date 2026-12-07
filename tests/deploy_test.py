@@ -215,6 +215,9 @@ def common_cases(workflow: str, tmp: pathlib.Path, base: str) -> None:
     STUB.reset(); STUB.running = SHA[:7]
     check(f"{workflow}: a 7-character prefix of the commit is accepted",
           run(smoke, tmp, base, **{**smoke_env, "COMMIT_URL": f"{base}/version"}), True, "commit OK")
+    STUB.reset(); STUB.running = SHA[:6]
+    check(f"{workflow}: a prefix shorter than 7 characters is not proof (G9)",
+          run(smoke, tmp, base, **{**smoke_env, "COMMIT_URL": f"{base}/version"}), False, "wrong commit")
     STUB.reset(); STUB.running = OLD
     check(f"{workflow}: a service still on the old commit fails",
           run(smoke, tmp, base, **{**smoke_env, "COMMIT_URL": f"{base}/version"}), False, "wrong commit")

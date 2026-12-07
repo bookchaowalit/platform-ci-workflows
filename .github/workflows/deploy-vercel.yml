@@ -46,7 +46,9 @@ on:
         type: string
         default: ""
       commit-url:
-        description: Optional URL whose JSON body names the running commit (field `commit-field`). "" relies on Vercel's deployment record.
+        description: >-
+          Optional URL whose JSON body names the running commit (field `commit-field`); it must equal the
+          deployed SHA (a full SHA or a 7+ character prefix). "" relies on Vercel's deployment record.
         type: string
         default: ""
       commit-field:

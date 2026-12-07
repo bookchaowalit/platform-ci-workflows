@@ -214,8 +214,9 @@ What a run does, in order (each step fails the job with an `::error` annotation)
    Instant Rollback), so **`health-url` must be on a production domain of the project**.
 5. **Smoke test:** `health-url` must answer 2xx itself, not a 3xx redirect (retried, so a sleeping
    service can wake), with
-   `health-expect` in the body if set; with `commit-url`, the JSON field `commit-field` must name
-   the deployed SHA.
+   `health-expect` in the body if set; with `commit-url`, the JSON field `commit-field` must be the
+   deployed SHA or a prefix of it at least 7 characters long (apps often report the short SHA), so
+   a 7-character answer is trusted as git's usual short form, not proof of the full SHA.
 6. **On failure:** the job summary and an `::error` annotation give the rollback command for the
    last good deployment (`deploymentRollback(id: …)` / `vercel rollback …`).
 
