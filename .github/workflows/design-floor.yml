@@ -10,7 +10,7 @@
 #
 # The report (JSON) and the screenshots at every width are uploaded as an artifact.
 # Private repos pass runner: '["self-hosted","linux","x64","railway"]' and
-# install-browser-deps: false once the runner image carries Chromium's libraries.
+# install-browser-deps: false: the runner image carries Chromium's libraries since 2026-12-07.
 name: design-floor
 
 on:

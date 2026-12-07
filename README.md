@@ -169,9 +169,11 @@ at the commit pinned by `FLOOR_REF`.
   with the resting state, off-viewport focus, focus cycles, short motion under reduced motion,
   inline Thai leading, link rows). An app that passed v1.4.x can fail on upgrade; the
   `CHANGELOG.md` of `platform-ops-cli/architecture/design-floor/` lists each change.
-- Private repositories: the private runner image (`railway` label) does not carry Chromium's
-  libraries yet, so they keep the local report (ADR-0007 D-9) until it does (G3); then pass that
-  `runner` and `install-browser-deps: false`.
+- Private repositories: pass the private runner (`'["self-hosted","linux","x64","railway"]'`) and
+  `install-browser-deps: false`. The runner image carries Chromium's system libraries since
+  2026-12-07 (`platform-ops-cli` `infra/ci-runner/Dockerfile`, pinned to the checker's Playwright),
+  so the local report (ADR-0007 D-9) is no longer the only option (G3). First caller:
+  `finance-suite-web`.
 
 ## Deploy (CD)
 
