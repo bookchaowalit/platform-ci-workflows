@@ -2,7 +2,7 @@
 
 platform-ci-workflows คือชุด reusable GitHub Actions workflows (`workflow_call`) ที่ repository ของ owner เรียกใช้โดย pin commit SHA เพื่อได้ CI, security scan, deploy verification และ design-floor check ชุดเดียวกัน แทนการ copy CI ไปทุก repo; client repositories ไม่ใช้
 
-Last reviewed: 2026-12-06 · base commit `e72de86`
+Last reviewed: 2026-12-07 · base commit `52e4166`
 
 ## As-Is (จากโค้ดวันนี้)
 
@@ -20,15 +20,24 @@ flowchart TD
   IMG --> RES
   FLOOR --> RES
   RES --> TRIG["Railway branch trigger + Wait for CI (verify mode): Railway deploys main itself when CI is green; vars.CD_DEPLOY does not stop it"]
-  RES --> GREEN{"CI jobs green on main AND vars.CD_DEPLOY == true?"}
-  GREEN -->|no| STOP["no deploy job (no check by this repo; Railway trigger in verify mode still deploys)"]
-  GREEN -->|yes| DEP{"deploy job"}
+  RES --> GREEN{"caller's deploy job runs? (needs: CI jobs; if: push to main and vars.CD_DEPLOY == true)"}
+  GREEN -->|"a CI job failed"| NOCI["no deploy job; verify mode: Railway 'Wait for CI' holds its deploy too, so nothing ships"]
+  GREEN -->|"PR or another branch"| NOMAIN["no deploy job, nothing ships"]
+  GREEN -->|"CD_DEPLOY not true"| NOCD["no deploy job, no check; verify mode: Railway still deploys main when CI is green"]
+  GREEN -->|yes| CHECK{"Check the commit: run ref = allowed-ref, and main's tip = this SHA?"}
+  CHECK -->|"ref not allowed (or bad mode)"| REFUSE["::error Deploy refused, job fails"]
+  CHECK -->|"main already has a newer commit"| SKIP["job ends skipped: no deploy, no wait, no smoke; the newer commit's run checks"]
+  CHECK -->|"tip = SHA"| DEP{"deploy job"}
   DEP --> RAIL["deploy-railway.yml: verify (wait for Railway's own deploy) or deploy (serviceInstanceDeployV2 at SHA)"]
   TRIG -.->|"deployment that verify mode finds"| RAIL
-  DEP -.->|"ready, not adopted: no caller yet, owner OK under D9 (G1)"| VER["deploy-vercel.yml: REST gitSource at SHA"]
+  DEP --> VER["deploy-vercel.yml: REST gitSource at SHA (callers: web-starter template, web-starter-trial)"]
   RAIL --> WAIT["wait for the deployment record: SUCCESS / READY and its commit = SHA"]
   VER --> WAIT
-  WAIT -->|ok| SMOKE["smoke test: health-url 2xx itself (3xx fails); only with commit-url: commit-field = SHA or its 7+ char prefix"]
+  WAIT -->|"verify mode: SKIPPED / REMOVED (a newer deployment replaced it)"| SKIP
+  WAIT -->|"ok, Railway"| SMOKE["smoke test: health-url 2xx itself (3xx fails); only with commit-url: commit-field = SHA or its 7+ char prefix"]
+  WAIT -->|"ok, Vercel"| SERVE{"production host of health-url serves the new deployment?"}
+  SERVE -->|yes| SMOKE
+  SERVE -->|"no (e.g. auto-assign off)"| RB
   WAIT -->|"FAILED / ERROR / timeout / wrong commit"| RB
   SMOKE -->|fail| RB["::error + job summary; rollback command when a last good deployment was recorded"]
   SELF["self-test.yml on this repo: actionlint, fixtures, gates_test.py, deploy_test.py, checker typecheck"] --> TAG["semver tag v1.x.y (v1 moves)"]
@@ -40,12 +49,13 @@ Sources: `.github/workflows/ci-node.yml`, `.github/workflows/ci-python.yml`, `.g
 ข้อเท็จจริงจากโค้ดและ README:
 
 - ทุก workflow รับ input `runner` (JSON `runs-on`): public ใช้ `ubuntu-24.04`, private ใช้ label `self-hosted,linux,x64,railway` ซึ่งตั้งแต่ 2026-11-10 รันบน container ใน Fedora homelab (`local-*`, `local2-*`); Railway `runner-multi` หยุดไว้เป็นทางสำรอง; งาน image ใช้ label `docker` (`docker-*`, rootless podman บน Fedora) (ยืนยันจาก runner ที่ลงทะเบียนใน GitHub 2026-12-07, G5)
-- `image-scan.yml` บน private ใช้ label `["self-hosted","linux","x64","docker"]` (rootless podman บนเครื่อง homelab ตาม README) [ต้องยืนยัน] สถานะเครื่อง
+- `image-scan.yml` บน private ใช้ label `["self-hosted","linux","x64","docker"]`: runner `docker-*` (rootless podman บน Fedora) online เมื่อ 2026-12-07
 - `vars.CD_DEPLOY` เปิด/ปิดแค่ job deploy ใน CI ของ caller; ใน `mode: verify` ผู้ deploy คือ branch trigger ของ Railway ("Wait for CI") เอง การปิด `CD_DEPLOY` จึงปิดแค่การตรวจ ไม่ได้หยุด production deploy (`README.md` §Deploy (CD), ตาราง Two modes)
-- commit ถูกตรวจทุก run จาก deployment record (Railway `meta.commitHash`, Vercel `meta.githubCommitSha`); การถาม endpoint ของแอปที่รันอยู่ทำเฉพาะเมื่อ caller ส่ง `commit-url` (`deploy-railway.yml` steps Wait / Smoke test, `deploy-vercel.yml` เช่นกัน)
+- commit ถูกตรวจจาก deployment record (Railway `meta.commitHash`, Vercel `meta.githubCommitSha`) ในทุก run ที่ไม่ถูกข้าม: ถ้า `main` มี commit ใหม่กว่าแล้ว (step Check the commit) หรือใน verify mode Railway เปลี่ยน deployment เป็น `SKIPPED` / `REMOVED` เพราะมีตัวใหม่กว่า job จบแบบ `skipped` โดยไม่ตรวจและไม่ smoke แล้วให้ run ของ commit ใหม่ตรวจแทน (output `skipped`); การถาม endpoint ของแอปที่รันอยู่ทำเฉพาะเมื่อ caller ส่ง `commit-url` (G8)
+- ทาง "ไม่มี deploy job" มีสามกรณีที่ผลต่างกัน: CI ไม่ผ่าน = ไม่มีอะไรขึ้น production (verify mode: "Wait for CI" ของ Railway ก็รอ CI เหมือนกัน); PR หรือ branch อื่น = ไม่มีอะไรขึ้น; `CD_DEPLOY` ไม่เป็น `true` = ไม่ตรวจ แต่ verify mode ยัง deploy เมื่อ CI ผ่าน (G7)
 - step `Rollback hint` รันเมื่อ job ล้มเหลวที่ step ไหนก็ได้หลัง Check the commit (รวม deploy `FAILED`/`ERROR`/timeout ก่อนถึง smoke test) และให้คำสั่ง rollback เฉพาะเมื่อพบ deployment ก่อนหน้าที่ดี ไม่พบก็บอกให้ไปดู dashboard
 - deploy workflow ไม่เก็บ secret เอง: caller ส่ง `RAILWAY_TOKEN` / Vercel token ผ่าน `secrets:`
-- release ล่าสุดที่เห็นใน tag: `v1.6.6`
+- release ล่าสุดที่เห็นใน tag: `v1.6.11` (`v1` ชี้ตัวนี้)
 
 ## To-Be (`PRODUCT.md` §Measures, §Capabilities; `README.md` ส่วนที่บอกว่ายังไม่ทำ)
 
@@ -122,8 +132,8 @@ flowchart TD
 | G4 | ยังไม่รู้ว่า callers ทุกตัวอยู่บน release ล่าสุดหรือไม่ จาก repo นี้ → callers อยู่บน release ล่าสุดของแต่ละ workflow | doing | claude | `PRODUCT.md` §Measures; adoption report (`scripts/adoption_report.py`) วัดได้ทุก workflow แล้ว 2026-12-06: ครั้งแรก `ci-python.yml` 106 repo รันไฟล์เก่า (§To-Be) |
 | G5 | README ยังอธิบาย runner บน Railway ขณะที่ `PRODUCT.md` พูดถึง self-hosted pool → เอกสารตรงกับ runner ที่ใช้จริง → แก้แล้ว 2026-12-07: README บอกว่า label `railway` เป็นชื่อเดิม runner จริงอยู่บน Fedora (`local-*`, `local2-*`, `docker-*`) ตั้งแต่ 2026-11-10 และ Railway `runner-multi` หยุดไว้เป็นทางสำรอง; `PRODUCT.md` ตรงกัน (ตรวจจาก runner ที่ลงทะเบียนใน GitHub และ `platform-ops-cli/infra/ci-runner/README.md`) | done | claude | `README.md` §Where jobs run; `PRODUCT.md` §Positioning |
 | G6 | ไม่มี To-Be ของกระบวนการ (เช่น adoption report ครบทุก workflow, เกณฑ์ปล่อย v2) → owner กำหนด; owner ตัดสิน 2026-11-28: claude ร่าง To-Be (รายงานว่าแต่ละ workflow มี caller กี่ repo, เกณฑ์ออก v2) แล้ว owner อนุมัติ; owner อนุมัติร่าง 2026-12-06 (§To-Be); adoption report สร้างแล้ว 2026-12-06 (`scripts/adoption_report.py`, `tests/adoption_test.py`, `.github/workflows/adoption-report.yml` รายสัปดาห์); job รายสัปดาห์รายงานเฉพาะ public repo (`--public-only`) เพราะ repo นี้ public; inventory ครบรวม private รันจาก clone ในเครื่อง owner ไม่เผยแพร่; เหลือ owner ตั้ง secret `ADOPTION_REPORT_TOKEN` (fine-grained, Public repositories read-only) | doing | claude | ไม่มีใน `PRODUCT.md` / `README.md` |
-| G7 | ทาง `no` ใน As-Is รวม CI ไม่ผ่าน, รันนอก `main` และ `CD_DEPLOY` ไม่เป็น `true` ไว้ด้วยกัน แต่ผลต่างกัน (เปิด Wait for CI แล้ว CI ไม่ผ่าน Railway ไม่ deploy) → แยกกรณีเมื่อแก้ diagram (Codex review 2026-11-28, จดไว้แทนการวาดใหม่ตามที่ owner สั่ง) | todo | claude | `.github/workflows/deploy-railway.yml` |
-| G8 | As-Is บอกว่าตรวจ deployment record "ทุก run" แต่ถ้า branch tip เปลี่ยนแล้ว ทั้ง Railway และ Vercel จบด้วย `skipped` โดยไม่ตรวจหรือ smoke → เขียนให้ตรง (Codex review 2026-11-28, จดไว้แทนการวาดใหม่ตามที่ owner สั่ง) | todo | claude | `.github/workflows/deploy-railway.yml`; `.github/workflows/deploy-vercel.yml` |
+| G7 | ทาง `no` ใน As-Is รวม CI ไม่ผ่าน, รันนอก `main` และ `CD_DEPLOY` ไม่เป็น `true` ไว้ด้วยกัน แต่ผลต่างกัน (เปิด Wait for CI แล้ว CI ไม่ผ่าน Railway ไม่ deploy) → แยกกรณีเมื่อแก้ diagram (Codex review 2026-11-28, จดไว้แทนการวาดใหม่ตามที่ owner สั่ง) → วาดแล้ว 2026-12-07: As-Is แยก CI ไม่ผ่าน / PR หรือ branch อื่น / `CD_DEPLOY` ปิด และเพิ่มทาง Check the commit ที่ปฏิเสธ ref | done | claude | As-Is ข้างบน; `.github/workflows/deploy-railway.yml` |
+| G8 | As-Is บอกว่าตรวจ deployment record "ทุก run" แต่ถ้า branch tip เปลี่ยนแล้ว ทั้ง Railway และ Vercel จบด้วย `skipped` โดยไม่ตรวจหรือ smoke → เขียนให้ตรง (Codex review 2026-11-28, จดไว้แทนการวาดใหม่ตามที่ owner สั่ง) → วาดแล้ว 2026-12-07: As-Is มีทาง `skipped` (main มี commit ใหม่กว่า, หรือ Railway verify ได้ `SKIPPED` / `REMOVED`) และข้อเท็จจริงเขียนว่าตรวจทุก run ที่ไม่ถูกข้าม; เพิ่มขั้นยืนยัน production host ของ Vercel (G10) ด้วย | done | claude | As-Is ข้างบน; `.github/workflows/deploy-railway.yml`; `.github/workflows/deploy-vercel.yml` |
 | G9 | smoke test ใช้ `curl -fsS` จึงรับ redirect (302) ได้ถ้าไม่ตั้ง `health-expect` และ `commit-url` รับ SHA prefix 7 ตัว (P3) → อธิบายตามจริง (Codex review 2026-11-28, จดไว้แทนการวาดใหม่ตามที่ owner สั่ง) → ส่วน 3xx: แก้ใน `v1.6.11` 2026-12-07 (probe ต้องได้ 2xx เอง ทั้ง Railway/Vercel); ส่วน SHA prefix: คงพฤติกรรมเดิม (แอปมักรายงาน short SHA) แต่เขียนตามจริงใน README, input `commit-url` ของทั้งสอง workflow และแผนภาพนี้ว่ารับ SHA เต็มหรือ prefix 7 ตัวขึ้นไป + เทสต์ว่า prefix 6 ตัวล้ม 2026-12-07 | done | claude | `.github/workflows/deploy-*.yml` |
 | G10 | `deploy-vercel.yml` smoke test ตรวจแค่ `health-url` ตอบ 2xx ไม่ได้ยืนยันว่า production domain ชี้ deployment ใหม่ เมื่อ Vercel ปิด auto-assign (เช่น หลัง Instant Rollback) deploy ใหม่ READY แต่ domain ยังเสิร์ฟของเก่าและ job ยังเขียว → ตรวจ alias ของ production domain ว่าเป็น deployment ID ใหม่ก่อนรายงานผ่าน (Codex review 2026-12-06) → แก้ใน `v1.6.11` 2026-12-07: step ใหม่ Confirm production serves it ถาม `GET /v13/deployments/<health host>` จนได้ ID ใหม่ ไม่งั้นล้มพร้อมคำสั่ง `vercel promote` | done | claude | `.github/workflows/deploy-vercel.yml` step Confirm production serves it |
 | G11 | smoke test ใช้ `curl -fsS` ซึ่งไม่ล้มกับ 3xx เมื่อไม่ตั้ง `health-expect` (ซ้ำกับ G9 ฝั่ง Vercel) → ตรวจ status 2xx โดยตรงหรือ `--location` แล้วตรวจปลายทาง (Codex review 2026-12-06) → แก้ใน `v1.6.11` 2026-12-07: probe อ่าน status code เอง 3xx = ล้ม (`HTTP 302 from …`) ทั้ง Vercel และ Railway | done | claude | `.github/workflows/deploy-*.yml` step Smoke test |
