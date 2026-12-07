@@ -25,7 +25,8 @@ change, and a new release never breaks a caller silently.
 
 The DevSecOps Phase 1 baseline (ADR-0003, ADR-0004, ADR-0007 in architecture-docs). Everything
 runs as pinned binaries or packages without Docker, so the same workflows run on GitHub-hosted
-runners and on the self-hosted runner pool for private repositories.
+runners and on the self-hosted runner pool for private repositories (Docker containers on the
+Fedora homelab box since 2026-11-10; the `railway` label is historical, README §Where jobs run).
 
 ## Operating Context
 

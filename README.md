@@ -25,12 +25,24 @@ run on GitHub-hosted runners and on the Railway self-hosted runner.
 | Private | `'["self-hosted","linux","x64","railway"]'` | `postgres: true` runs `start-postgres` (PostgreSQL 17 baked into the runner image) |
 | Private, image build/scan | `'["self-hosted","linux","x64","docker"]'` (only `image-scan.yml`) | — |
 
+The `railway` label is a name kept from the first runner host so callers did not have to change;
+those jobs no longer run on Railway. Since 2026-11-10 (owner decision: save the Railway cost) the
+private runners are Docker containers on the Fedora homelab box: `ci-runner-local` and
+`ci-runner-local-2` run `local-<repo>` and `local2-<repo>` (labels
+`self-hosted,linux,x64,railway,local`, two jobs per repository at a time, no Docker socket, no
+mount of the host's home), and a rootless-podman service runs `docker-<repo>` runners (labels
+`self-hosted,linux,x64,docker`) for image builds and scans. The Railway service `runner-multi`
+is stopped and its `railway-*` runners are offline; it is a manual fallback
+(`railway redeploy -s runner-multi`) if Fedora is down, otherwise jobs wait in the queue.
+
 The hosted image is pinned to `ubuntu-24.04` rather than `ubuntu-latest`, which GitHub moves to
 Ubuntu 26 from 2026-10-19; moving to a newer image is a deliberate change here, not a surprise.
-Private repositories never run on the local machine. The runner image and its pitfalls are in
+Private repositories never run on the owner's workstation. The runner image, the hosts and their
+pitfalls are in
 [`platform-ops-cli/infra/ci-runner`](https://github.com/bookchaowalit/platform-ops-cli/tree/main/infra/ci-runner).
-The Railway runner has no Docker, so `services:` containers, image builds, image scans,
-Testcontainers and ZAP are deferred to a later phase (see the ADR in `architecture-docs`).
+The `railway` runners have no Docker, so `services:` containers, Testcontainers and ZAP are
+deferred to a later phase (G2; see the ADR in `architecture-docs`); image builds and scans use the
+`docker` runners through `image-scan.yml`.
 
 `ci-python` keeps the uv cache in a per-job directory (`runner.temp`) on every runner (v1.6.8; v1.6.9 skips the save when a job never called uv;
 v1.6.7 turned the Actions cache off on self-hosted runners instead). A self-hosted runner otherwise
@@ -40,7 +52,7 @@ every repository's packages (1–2 GB) and restoring or saving it hung for 10+ m
 With `postgres: true`, every job gets a fresh database `ci_<run>_<attempt>_<n>` and
 `DATABASE_URL=postgresql://postgres@127.0.0.1:5432/<that database>` is exported. The database is
 dropped when the job ends, and leftovers from cancelled runs are dropped at the next start (the
-Railway runner and its PostgreSQL persist between jobs). Map it to the name your tests read inside `test-command`, for example
+runner container and its PostgreSQL persist between jobs). Map it to the name your tests read inside `test-command`, for example
 `CRM_TEST_DATABASE_URL="$DATABASE_URL" python -m unittest`.
 
 ## Usage
@@ -157,9 +169,9 @@ at the commit pinned by `FLOOR_REF`.
   with the resting state, off-viewport focus, focus cycles, short motion under reduced motion,
   inline Thai leading, link rows). An app that passed v1.4.x can fail on upgrade; the
   `CHANGELOG.md` of `platform-ops-cli/architecture/design-floor/` lists each change.
-- Private repositories: the Railway runner image does not carry Chromium's libraries yet, so
-  they keep the local report (ADR-0007 D-9) until it does; then pass the Railway `runner` and
-  `install-browser-deps: false`.
+- Private repositories: the private runner image (`railway` label) does not carry Chromium's
+  libraries yet, so they keep the local report (ADR-0007 D-9) until it does (G3); then pass that
+  `runner` and `install-browser-deps: false`.
 
 ## Deploy (CD)
 

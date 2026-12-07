@@ -39,7 +39,7 @@ Sources: `.github/workflows/ci-node.yml`, `.github/workflows/ci-python.yml`, `.g
 
 ข้อเท็จจริงจากโค้ดและ README:
 
-- ทุก workflow รับ input `runner` (JSON `runs-on`): public ใช้ `ubuntu-24.04`, private ใช้ label self-hosted; README ยังเขียนถึง runner บน Railway ส่วน `PRODUCT.md` เขียนว่า "self-hosted runner pool" ว่า pool ไหนรับงาน private อยู่จริงวันนี้ [ต้องยืนยัน]
+- ทุก workflow รับ input `runner` (JSON `runs-on`): public ใช้ `ubuntu-24.04`, private ใช้ label `self-hosted,linux,x64,railway` ซึ่งตั้งแต่ 2026-11-10 รันบน container ใน Fedora homelab (`local-*`, `local2-*`); Railway `runner-multi` หยุดไว้เป็นทางสำรอง; งาน image ใช้ label `docker` (`docker-*`, rootless podman บน Fedora) (ยืนยันจาก runner ที่ลงทะเบียนใน GitHub 2026-12-07, G5)
 - `image-scan.yml` บน private ใช้ label `["self-hosted","linux","x64","docker"]` (rootless podman บนเครื่อง homelab ตาม README) [ต้องยืนยัน] สถานะเครื่อง
 - `vars.CD_DEPLOY` เปิด/ปิดแค่ job deploy ใน CI ของ caller; ใน `mode: verify` ผู้ deploy คือ branch trigger ของ Railway ("Wait for CI") เอง การปิด `CD_DEPLOY` จึงปิดแค่การตรวจ ไม่ได้หยุด production deploy (`README.md` §Deploy (CD), ตาราง Two modes)
 - commit ถูกตรวจทุก run จาก deployment record (Railway `meta.commitHash`, Vercel `meta.githubCommitSha`); การถาม endpoint ของแอปที่รันอยู่ทำเฉพาะเมื่อ caller ส่ง `commit-url` (`deploy-railway.yml` steps Wait / Smoke test, `deploy-vercel.yml` เช่นกัน)
@@ -120,7 +120,7 @@ flowchart TD
 | G2 | runner ของ private repo ไม่มี Docker: `services:` containers, Testcontainers, ZAP ยังไม่รองรับ → เฟสถัดไป | todo | owner | `README.md` §Where jobs run; ADR-0003 ใน architecture-docs |
 | G3 | design floor ของ private repo ยังรันแบบ local report (runner image ไม่มี library ของ Chromium) → รันใน CI ด้วย runner self-hosted และ `install-browser-deps: false` | todo | claude | `README.md` §Design floor (Private repositories) |
 | G4 | ยังไม่รู้ว่า callers ทุกตัวอยู่บน release ล่าสุดหรือไม่ จาก repo นี้ → callers อยู่บน release ล่าสุดของแต่ละ workflow | doing | claude | `PRODUCT.md` §Measures; adoption report (`scripts/adoption_report.py`) วัดได้ทุก workflow แล้ว 2026-12-06: ครั้งแรก `ci-python.yml` 106 repo รันไฟล์เก่า (§To-Be) |
-| G5 | README ยังอธิบาย runner บน Railway ขณะที่ `PRODUCT.md` พูดถึง self-hosted pool → เอกสารตรงกับ runner ที่ใช้จริง | todo | claude | `README.md` §Where jobs run; `PRODUCT.md` §Positioning |
+| G5 | README ยังอธิบาย runner บน Railway ขณะที่ `PRODUCT.md` พูดถึง self-hosted pool → เอกสารตรงกับ runner ที่ใช้จริง → แก้แล้ว 2026-12-07: README บอกว่า label `railway` เป็นชื่อเดิม runner จริงอยู่บน Fedora (`local-*`, `local2-*`, `docker-*`) ตั้งแต่ 2026-11-10 และ Railway `runner-multi` หยุดไว้เป็นทางสำรอง; `PRODUCT.md` ตรงกัน (ตรวจจาก runner ที่ลงทะเบียนใน GitHub และ `platform-ops-cli/infra/ci-runner/README.md`) | done | claude | `README.md` §Where jobs run; `PRODUCT.md` §Positioning |
 | G6 | ไม่มี To-Be ของกระบวนการ (เช่น adoption report ครบทุก workflow, เกณฑ์ปล่อย v2) → owner กำหนด; owner ตัดสิน 2026-11-28: claude ร่าง To-Be (รายงานว่าแต่ละ workflow มี caller กี่ repo, เกณฑ์ออก v2) แล้ว owner อนุมัติ; owner อนุมัติร่าง 2026-12-06 (§To-Be); adoption report สร้างแล้ว 2026-12-06 (`scripts/adoption_report.py`, `tests/adoption_test.py`, `.github/workflows/adoption-report.yml` รายสัปดาห์); job รายสัปดาห์รายงานเฉพาะ public repo (`--public-only`) เพราะ repo นี้ public; inventory ครบรวม private รันจาก clone ในเครื่อง owner ไม่เผยแพร่; เหลือ owner ตั้ง secret `ADOPTION_REPORT_TOKEN` (fine-grained, Public repositories read-only) | doing | claude | ไม่มีใน `PRODUCT.md` / `README.md` |
 | G7 | ทาง `no` ใน As-Is รวม CI ไม่ผ่าน, รันนอก `main` และ `CD_DEPLOY` ไม่เป็น `true` ไว้ด้วยกัน แต่ผลต่างกัน (เปิด Wait for CI แล้ว CI ไม่ผ่าน Railway ไม่ deploy) → แยกกรณีเมื่อแก้ diagram (Codex review 2026-11-28, จดไว้แทนการวาดใหม่ตามที่ owner สั่ง) | todo | claude | `.github/workflows/deploy-railway.yml` |
 | G8 | As-Is บอกว่าตรวจ deployment record "ทุก run" แต่ถ้า branch tip เปลี่ยนแล้ว ทั้ง Railway และ Vercel จบด้วย `skipped` โดยไม่ตรวจหรือ smoke → เขียนให้ตรง (Codex review 2026-11-28, จดไว้แทนการวาดใหม่ตามที่ owner สั่ง) | todo | claude | `.github/workflows/deploy-railway.yml`; `.github/workflows/deploy-vercel.yml` |
@@ -132,5 +132,4 @@ flowchart TD
 
 ## Open questions
 
-- private repo ใช้ runner pool ไหนอยู่จริงวันนี้ (Railway หรือ homelab) และ README ควรอัปเดตอย่างไร
 - มีรายงานรวมว่า caller กี่ตัวอยู่บน release ล่าสุดของ `security.yml`, `ci-node.yml`, `ci-python.yml` หรือไม่ (นอกจาก R4 ที่ครอบคลุม design-floor)
