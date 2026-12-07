@@ -62,6 +62,7 @@ class Stub:
         self.statuses = ["BUILDING", "DEPLOYING", "SUCCESS"]  # Railway status per poll
         self.deployed_commit = SHA
         self.deploy_error = False
+        self.new_project = False  # a Vercel project that never deployed has no projectSettings yet
         self.vercel_states = ["BUILDING", "READY"]
         self.health = [200]  # status per probe; the last one repeats
         self.health_body = '{"status":"ok"}'
@@ -123,6 +124,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith("/v13/deployments"):
             if STUB.deploy_error:
                 return self.reply(400, {"error": {"code": "bad_request", "message": "no repo"}})
+            if STUB.new_project and "skipAutoDetectionConfirmation=1" not in self.path:
+                return self.reply(400, {"error": {"code": "missing_project_settings", "message": "projectSettings is required"}})
             return self.reply(200, {"id": "dpl_new"})
         self.reply(404, {"error": "not found"})
 
@@ -337,6 +340,12 @@ def vercel_cases(tmp: pathlib.Path, base: str) -> None:
     expect("vercel: gitSource is owner/repo at GITHUB_SHA on main",
            sent["gitSource"] == {"type": "github", "org": "bookchaowalit", "repo": "finance-accounts-api", "ref": "main", "sha": SHA}
            and sent["target"] == "production" and "teamId=team_1" in path, f"{path} {sent}")
+    STUB.reset(); STUB.new_project = True
+    check("vercel: the first deploy of a project that never deployed (G13)",
+          run(deploy, tmp, base, **ids, ALLOWED_REF="refs/heads/main"), True, "dpl_new")
+    path = STUB.requests[-1][1]
+    expect("vercel: framework auto-detection is confirmed and the team kept",
+           "skipAutoDetectionConfirmation=1" in path and "teamId=team_1" in path, path)
     STUB.reset(); STUB.deploy_error = True
     check("vercel: a refused deploy fails loudly",
           run(deploy, tmp, base, **ids, ALLOWED_REF="refs/heads/main"), False, "Vercel refused the deploy")

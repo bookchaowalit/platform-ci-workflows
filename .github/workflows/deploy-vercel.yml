@@ -147,8 +147,10 @@ jobs:
           body=$(jq -n --arg p "$PROJECT_ID" --arg org "${GITHUB_REPOSITORY%%/*}" --arg repo "${GITHUB_REPOSITORY#*/}" \
             --arg ref "${ALLOWED_REF#refs/heads/}" --arg sha "$GITHUB_SHA" \
             '{name: $p, project: $p, target: "production", gitSource: {type: "github", org: $org, repo: $repo, ref: $ref, sha: $sha}}')
+          # skipAutoDetectionConfirmation=1: a project that never deployed has no projectSettings and
+          # Vercel answers 400 missing_project_settings without it (G13); saved project settings still win.
           code=$(curl -sS -o "$RUNNER_TEMP/deploy.json" -w '%{http_code}' -X POST \
-            "$VERCEL_API_URL/v13/deployments${TEAM_ID:+?teamId=$TEAM_ID}" \
+            "$VERCEL_API_URL/v13/deployments?skipAutoDetectionConfirmation=1${TEAM_ID:+&teamId=$TEAM_ID}" \
             -H "Authorization: Bearer $VERCEL_TOKEN" -H "Content-Type: application/json" -d "$body")
           id=$(jq -r '.id // ""' "$RUNNER_TEMP/deploy.json")
           if [ "${code:0:1}" != 2 ] || [ -z "$id" ]; then
