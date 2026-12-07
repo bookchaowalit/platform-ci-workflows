@@ -123,17 +123,22 @@ jobs:
         if: steps.commit.outputs.skip == 'false'
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          PROJECT_ID: ${{ inputs.project-id }}
           TEAM_ID: ${{ inputs.team-id }}
+          HEALTH_URL: ${{ inputs.health-url }}
         run: |
-          out=$(curl -fsS --retry 3 -G "$VERCEL_API_URL/v6/deployments" -H "Authorization: Bearer $VERCEL_TOKEN" \
-            --data-urlencode "projectId=$PROJECT_ID" --data-urlencode "target=production" \
-            --data-urlencode "state=READY" --data-urlencode "limit=1" \
+          # The deployment the production host serves now, not the newest READY build: a staged build
+          # that never took traffic is no rollback target (G12). 404 = nothing served yet (first deploy).
+          host=${HEALTH_URL#*://}; host=${host%%/*}; host=${host%%:*}
+          code=$(curl -sS --retry 3 -o "$RUNNER_TEMP/live.json" -w '%{http_code}' -G \
+            "$VERCEL_API_URL/v13/deployments/$host" -H "Authorization: Bearer $VERCEL_TOKEN" \
             ${TEAM_ID:+--data-urlencode "teamId=$TEAM_ID"})
-          {
-            echo "id=$(jq -r '.deployments[0].uid // ""' <<<"$out")"
-            echo "commit=$(jq -r '.deployments[0].meta.githubCommitSha // ""' <<<"$out")"
-          } >> "$GITHUB_OUTPUT"
+          case "$code" in
+            2??) id=$(jq -r '.id // ""' "$RUNNER_TEMP/live.json"); commit=$(jq -r '.meta.githubCommitSha // ""' "$RUNNER_TEMP/live.json") ;;
+            404) id=""; commit=""; echo "::notice title=No live deployment::$host serves no deployment yet (first deploy)" ;;
+            *) echo "::error title=Live deployment lookup failed::HTTP $code for $host"; exit 1 ;;
+          esac
+          { echo "id=$id"; echo "commit=$commit"; } >> "$GITHUB_OUTPUT"
+          echo "production $host serves ${id:-nothing}${commit:+ (${commit:0:7})}"
 
       - name: Deploy the commit
         id: deploy
@@ -193,6 +198,36 @@ jobs:
           fi
           echo "Vercel deployment $DEPLOYMENT_ID is READY at ${commit:0:7}"
 
+      - name: Confirm production serves it
+        if: steps.commit.outputs.skip == 'false'
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          TEAM_ID: ${{ inputs.team-id }}
+          DEPLOYMENT_ID: ${{ steps.deploy.outputs.deployment-id }}
+          HEALTH_URL: ${{ inputs.health-url }}
+          ATTEMPTS: ${{ inputs.smoke-attempts }}
+          INTERVAL: ${{ inputs.smoke-interval-seconds }}
+        run: |
+          # READY is not live: with auto-assign off (e.g. after an Instant Rollback) the production host
+          # keeps serving the old build and a smoke test of it would pass (G10).
+          host=${HEALTH_URL#*://}; host=${host%%/*}; host=${host%%:*}
+          served=""
+          for attempt in $(seq 1 "$ATTEMPTS"); do
+            code=$(curl -sS -o "$RUNNER_TEMP/served.json" -w '%{http_code}' -G \
+              "$VERCEL_API_URL/v13/deployments/$host" -H "Authorization: Bearer $VERCEL_TOKEN" \
+              ${TEAM_ID:+--data-urlencode "teamId=$TEAM_ID"}) || code=000
+            served=""
+            [ "${code:0:1}" = 2 ] && served=$(jq -r '.id // ""' "$RUNNER_TEMP/served.json")
+            if [ "$served" = "$DEPLOYMENT_ID" ]; then
+              echo "production host $host serves $DEPLOYMENT_ID"
+              exit 0
+            fi
+            echo "attempt $attempt/$ATTEMPTS: $host serves ${served:-no deployment of this project} (HTTP $code)"
+            [ "$attempt" -lt "$ATTEMPTS" ] && sleep "$INTERVAL"
+          done
+          echo "::error title=Production not switched::$host serves ${served:-no deployment of this project}, not $DEPLOYMENT_ID. If auto-assign is off (e.g. after an Instant Rollback), run 'vercel promote $DEPLOYMENT_ID'; health-url must be on a production domain of the project"
+          exit 1
+
       - name: Smoke test
         if: steps.commit.outputs.skip == 'false'
         env:
@@ -203,8 +238,13 @@ jobs:
           ATTEMPTS: ${{ inputs.smoke-attempts }}
           INTERVAL: ${{ inputs.smoke-interval-seconds }}
         run: |
-          probe() {  # url -> body on stdout when 2xx
-            curl -fsS --max-time 30 "$1"
+          probe() {  # url -> body on stdout only for a 2xx answer; a 3xx redirect is not healthy (G11)
+            local code
+            code=$(curl -sS --max-time 30 -o "$RUNNER_TEMP/probe.body" -w '%{http_code}' "$1") || return 1
+            case "$code" in
+              2??) cat "$RUNNER_TEMP/probe.body" ;;
+              *) echo "HTTP $code from $1" >&2; return 1 ;;
+            esac
           }
           ok=false
           for attempt in $(seq 1 "$ATTEMPTS"); do
@@ -250,13 +290,13 @@ jobs:
             echo "### Deploy of ${GITHUB_SHA:0:7} FAILED"
             echo "New deployment: \`${DEPLOYMENT_ID:-not created}\`, project \`$PROJECT_ID\`."
             if [ -n "$PREV_ID" ]; then
-              echo "If production now serves the failed deployment, promote the last good one \`$PREV_ID\` (commit \`${PREV_COMMIT:0:7}\`):"
+              echo "Before this deploy production served \`$PREV_ID\` (commit \`${PREV_COMMIT:0:7}\`). If it now serves the failed deployment, roll back to it:"
               echo '```bash'
               echo "vercel rollback $PREV_ID"
               echo '```'
               echo "or Vercel dashboard → project → Deployments → that deployment → Instant Rollback. Then revert the commit on main."
             else
-              echo "No earlier READY production deployment was found: check the project in the Vercel dashboard."
+              echo "Production served no deployment before this one (first deploy): check the project in the Vercel dashboard."
             fi
           } | tee -a "$GITHUB_STEP_SUMMARY"
           echo "::error title=Production deploy failed::${GITHUB_SHA:0:7} did not pass. Rollback: vercel rollback ${PREV_ID:-?} — see the job summary"

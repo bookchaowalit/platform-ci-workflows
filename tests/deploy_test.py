@@ -32,9 +32,10 @@ STEP_ENV = {
     ("deploy-railway.yml", "Find Railway's deployment"): {"RAILWAY_TOKEN", "SERVICE_ID", "ENVIRONMENT_ID", "TIMEOUT_MINUTES", "POLL_SECONDS"},
     ("deploy-railway.yml", "Wait for the deployment"): {"RAILWAY_TOKEN", "DEPLOYMENT_ID", "TIMEOUT_MINUTES", "POLL_SECONDS", "MODE"},
     ("deploy-railway.yml", "Rollback hint"): {"PREV_ID", "PREV_COMMIT", "DEPLOYMENT_ID", "SERVICE_ID"},
-    ("deploy-vercel.yml", "Record the live deployment"): {"VERCEL_TOKEN", "PROJECT_ID", "TEAM_ID"},
+    ("deploy-vercel.yml", "Record the live deployment"): {"VERCEL_TOKEN", "TEAM_ID", "HEALTH_URL"},
     ("deploy-vercel.yml", "Deploy the commit"): {"VERCEL_TOKEN", "PROJECT_ID", "TEAM_ID", "ALLOWED_REF"},
     ("deploy-vercel.yml", "Wait for the deployment"): {"VERCEL_TOKEN", "TEAM_ID", "DEPLOYMENT_ID", "TIMEOUT_MINUTES", "POLL_SECONDS"},
+    ("deploy-vercel.yml", "Confirm production serves it"): {"VERCEL_TOKEN", "TEAM_ID", "DEPLOYMENT_ID", "HEALTH_URL", "ATTEMPTS", "INTERVAL"},
     ("deploy-vercel.yml", "Rollback hint"): {"PREV_ID", "PREV_COMMIT", "DEPLOYMENT_ID", "PROJECT_ID"},
 }
 
@@ -62,7 +63,9 @@ class Stub:
         self.statuses = ["BUILDING", "DEPLOYING", "SUCCESS"]  # Railway status per poll
         self.deployed_commit = SHA
         self.deploy_error = False
-        self.new_project = False  # a Vercel project that never deployed has no projectSettings yet
+        self.new_project = False
+        self.serving = [("dpl_old", OLD)]
+        self.serving_error = False  # a Vercel project that never deployed has no projectSettings yet
         self.vercel_states = ["BUILDING", "READY"]
         self.health = [200]  # status per probe; the last one repeats
         self.health_body = '{"status":"ok"}'
@@ -97,6 +100,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {"commit": STUB.running})
         if self.path.startswith("/v6/deployments"):
             return self.reply(200, {"deployments": [{"uid": "dpl_old", "meta": {"githubCommitSha": OLD}}]})
+        if self.path.startswith("/v13/deployments/127.0.0.1"):
+            if STUB.serving_error:
+                return self.reply(500, {"error": {"code": "internal"}})
+            served = STUB.serving.pop(0) if len(STUB.serving) > 1 else STUB.serving[0]
+            if served is None:
+                return self.reply(404, {"error": {"code": "not_found"}})
+            return self.reply(200, {"id": served[0], "readyState": "READY", "meta": {"githubCommitSha": served[1]}})
         if self.path.startswith("/v13/deployments/dpl_new"):
             state = STUB.vercel_states.pop(0) if len(STUB.vercel_states) > 1 else STUB.vercel_states[0]
             return self.reply(200, {"readyState": state, "meta": {"githubCommitSha": STUB.deployed_commit}})
@@ -194,6 +204,8 @@ def common_cases(workflow: str, tmp: pathlib.Path, base: str) -> None:
     check(f"{workflow}: smoke retries until a sleeping service wakes", run(smoke, tmp, base, **smoke_env), True, "health OK")
     STUB.reset(); STUB.health = [500]
     check(f"{workflow}: smoke fails loudly after the last attempt", run(smoke, tmp, base, **smoke_env), False, "Smoke test failed")
+    STUB.reset(); STUB.health = [302]
+    check(f"{workflow}: a 3xx redirect is not healthy (G11)", run(smoke, tmp, base, **smoke_env), False, "HTTP 302")
     STUB.reset()
     check(f"{workflow}: smoke checks the expected body text",
           run(smoke, tmp, base, **{**smoke_env, "HEALTH_EXPECT": '"status":"down"'}), False, "Smoke test failed")
@@ -323,15 +335,24 @@ def railway_verify_cases(tmp: pathlib.Path, base: str) -> None:
 def vercel_cases(tmp: pathlib.Path, base: str) -> None:
     wf = "deploy-vercel.yml"
     live = step(wf, "Record the live deployment")
+    confirm = step(wf, "Confirm production serves it")
     deploy = step(wf, "Deploy the commit")
     wait = step(wf, "Wait for the deployment")
     hint = step(wf, "Rollback hint")
     ids = {"VERCEL_TOKEN": "vc", "PROJECT_ID": "prj_1", "TEAM_ID": "team_1"}
 
+    live_env = {"VERCEL_TOKEN": "vc", "TEAM_ID": "team_1", "HEALTH_URL": f"{base}/health"}
     STUB.reset()
-    check("vercel: records the live production deployment", run(live, tmp, base, **ids), True)
+    check("vercel: records the deployment the production host serves (G12)", run(live, tmp, base, **live_env), True)
     expect("vercel: live id and commit as outputs", outputs(tmp) == {"id": "dpl_old", "commit": OLD}, str(outputs(tmp)))
-    expect("vercel: the lookup is scoped to the team", "teamId=team_1" in STUB.requests[-1][1], STUB.requests[-1][1])
+    path = STUB.requests[-1][1]
+    expect("vercel: the lookup asks for the health host, scoped to the team",
+           path.startswith("/v13/deployments/127.0.0.1?") and "teamId=team_1" in path, path)
+    STUB.reset(); STUB.serving = [None]
+    check("vercel: a first deploy has no live deployment yet", run(live, tmp, base, **live_env), True)
+    expect("vercel: empty live outputs on a first deploy", outputs(tmp) == {"id": "", "commit": ""}, str(outputs(tmp)))
+    STUB.reset(); STUB.serving_error = True
+    check("vercel: a failed live lookup fails before deploying", run(live, tmp, base, **live_env), False)
 
     STUB.reset()
     check("vercel: deploys the exact commit from Git", run(deploy, tmp, base, **ids, ALLOWED_REF="refs/heads/main"), True, "dpl_new")
@@ -357,6 +378,18 @@ def vercel_cases(tmp: pathlib.Path, base: str) -> None:
     check("vercel: ERROR fails loudly", run(wait, tmp, base, **wait_env), False, "Deploy ERROR")
     STUB.reset(); STUB.deployed_commit = OLD
     check("vercel: a deployment of another commit fails", run(wait, tmp, base, **wait_env), False, "Wrong commit")
+
+    confirm_env = {"VERCEL_TOKEN": "vc", "TEAM_ID": "team_1", "DEPLOYMENT_ID": "dpl_new",
+                   "HEALTH_URL": f"{base}/health", "ATTEMPTS": "3", "INTERVAL": "0"}
+    STUB.reset(); STUB.serving = [("dpl_old", OLD), ("dpl_new", SHA)]
+    check("vercel: waits until the production host serves the new deployment (G10)",
+          run(confirm, tmp, base, **confirm_env), True, "serves dpl_new")
+    STUB.reset(); STUB.serving = [("dpl_old", OLD)]
+    check("vercel: a production host still on the old deployment fails (G10)",
+          run(confirm, tmp, base, **confirm_env), False, "Production not switched")
+    STUB.reset(); STUB.serving = [None]
+    check("vercel: a health host that is not a project domain fails (G10)",
+          run(confirm, tmp, base, **confirm_env), False, "Production not switched")
 
     STUB.reset()
     check("vercel: rollback hint names the last good deployment",

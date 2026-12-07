@@ -201,15 +201,19 @@ What a run does, in order (each step fails the job with an `::error` annotation)
    already moved on, it skips (the newer commit's own run deploys it), so a slow run never
    deploys an older commit over a newer one. One deploy per service at a time (`concurrency`,
    never cancelled midway).
-2. **Record the last good deployment** of another commit (`SUCCESS`, `SLEEPING` or `REMOVED`), for
-   the rollback hint.
+2. **Record the last good deployment** for the rollback hint: Railway's last `SUCCESS`, `SLEEPING`
+   or `REMOVED` deployment of another commit; on Vercel, the deployment the `health-url` host
+   serves now (`GET /v13/deployments/<host>`), not merely the newest `READY` build.
 3. **Deploy the commit** (deploy mode): Railway `serviceInstanceDeployV2(commitSha: GITHUB_SHA)`
    (Railway builds the commit from its GitHub source) or Vercel `POST /v13/deployments` with
    `gitSource.sha = GITHUB_SHA`, `target: production`. **Find Railway's deployment** (verify mode):
    poll the service's deployments until one has `meta.commitHash = GITHUB_SHA`.
 4. **Wait** until Railway reports `SUCCESS`/`SLEEPING` or Vercel `READY`; `FAILED`, `CRASHED`,
-   `ERROR`, a timeout, or a deployment of any other commit fails.
-5. **Smoke test:** `health-url` must answer 2xx (retried, so a sleeping service can wake), with
+   `ERROR`, a timeout, or a deployment of any other commit fails. On Vercel, the `health-url` host
+   must then serve the new deployment (`READY` is not live when auto-assign is off, e.g. after an
+   Instant Rollback), so **`health-url` must be on a production domain of the project**.
+5. **Smoke test:** `health-url` must answer 2xx itself, not a 3xx redirect (retried, so a sleeping
+   service can wake), with
    `health-expect` in the body if set; with `commit-url`, the JSON field `commit-field` must name
    the deployed SHA.
 6. **On failure:** the job summary and an `::error` annotation give the rollback command for the
