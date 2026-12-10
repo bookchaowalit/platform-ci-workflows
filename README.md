@@ -136,14 +136,15 @@ lower it without a recorded exception.
 | Gitleaks | any secret | PR: the PR's commits. Push: the pushed range. Otherwise: full history. Merge-commit diffs included |
 | Semgrep CE (`p/default`) | PR: a finding the PR introduces (only new findings are reported). Full scans on `main`: every finding reported, not failing unless `semgrep-block-full-scan: true`. Parse errors/timeouts raise a warning. uv (setup and runs) ignores the checkout's `uv.toml`, `pyproject.toml`, `.python-version` and `.venv` (v1.6.6) | whole checkout |
 | OSV-Scanner | any known vulnerability, or a lockfile it could not parse | every lockfile / manifest |
-| Trivy fs | fixable `HIGH`/`CRITICAL` vuln or misconfiguration. The vulnerability DB is downloaded in its own step (3 tries; skipped when `vuln` is off; one cache entry per DB build), so a slow cold download on a shared runner host cannot time out the scan, which gets `--timeout 10m` (v1.6.4) | whole checkout, minus `node_modules` and `.venv` |
+| Trivy fs | fixable `HIGH`/`CRITICAL` vuln or misconfiguration. The vulnerability DB is downloaded in its own step (3 tries; skipped when `vuln` is off; one cache entry per DB build), so a slow cold download on a shared runner host cannot time out the scan, which gets `--timeout 10m` (v1.6.4) | whole checkout, minus `node_modules` and `.venv`. The checkout's `trivy.yaml` is never read; on a pull request `.trivyignore(.yaml)` comes from the base commit, so a PR cannot suppress its own findings (v1.6.13) |
 
 Every scanner uploads its SARIF report as a workflow artifact (14 days). Code-scanning upload is
 not used, because private repositories on the free plan cannot receive it.
 
 Suppress a finding only with a written reason, in the repository's own file:
 `.gitleaksignore` (fingerprint), `# nosemgrep: <rule-id>` + reason, `osv-scanner.toml`
-(`[[IgnoredVulns]]` with `reason` and `ignoreUntil`), `.trivyignore.yaml` (with `statement`).
+(`[[IgnoredVulns]]` with `reason` and `ignoreUntil`), `.trivyignore.yaml` (with `statement`; on a pull
+request only the base commit's file counts, so a new Trivy suppression lands in its own PR first).
 
 ## Design floor
 
@@ -290,7 +291,9 @@ The summary counts untagged pins both per repository and per call. Tests:
   runs [`tests/gates_test.py`](tests/gates_test.py), which executes the gate and Test step scripts
   against crafted inputs to prove the failure paths (below threshold, missing or stale data,
   zero lines, invalid percentages and thresholds, `require-tests`). The OSV exit tests check that a
-  checkout failure cannot be reported as a repository without dependencies. It also runs [`tests/deploy_test.py`](tests/deploy_test.py),
+  checkout failure cannot be reported as a repository without dependencies.
+  [`tests/trivy_scan_test.py`](tests/trivy_scan_test.py) runs the Trivy scan step with a stub `trivy`
+  (no `trivy.yaml`, base-commit ignore files on pull requests). It also runs [`tests/deploy_test.py`](tests/deploy_test.py),
   which runs every deploy step script against a local stub of the GitHub, Railway and Vercel APIs
   (refused ref, stale commit, failed or wrong-commit deployment, smoke failures, rollback hint, and
   verify mode: waiting for Railway's deployment, superseded, never started, read-only calls).
