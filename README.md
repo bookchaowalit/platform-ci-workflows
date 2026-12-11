@@ -97,8 +97,10 @@ Each step's command input defaults to `auto`, which detects the tool from the fi
 - **pnpm**: the version comes from `packageManager` in `package.json`, or the `pnpm-version` input.
 - **Node lint**: `biome ci .` when `biome.json(c)` exists, else the `lint` script, else skipped with a warning.
 - **Node typecheck**: the `typecheck` script, else `tsc --noEmit` when `tsconfig.json` exists.
-- **Python install**: `uv sync --frozen --all-extras` with `uv.lock`; else `uv pip install -r` for
-  `requirements.txt` / `requirements-dev.txt`; else `uv pip install -e ".[dev]"`.
+- **Python install** uses `uv sync --locked --all-extras` when the checkout has `uv.lock`.
+  CI stops if the lockfile no longer matches the project metadata. Update it with `uv lock`.
+  With a requirements file, the workflow uses `uv pip install -r`. For a package without
+  those files it uses `uv pip install -e ".[dev]"`.
 - **Python lint**: `ruff check` and `ruff format --check` (`format-check: false` turns off the latter).
   A `ruff.toml` / `[tool.ruff]` in the repository decides the rule set.
 - **Python typecheck**: mypy when `[tool.mypy]` / `mypy.ini` exists, pyright when
@@ -114,9 +116,11 @@ as it adopts the TDD + SDD standard (ADR-0004 in `architecture-docs`).
 
 | Input | Workflow | Effect |
 |---|---|---|
-| `require-tests: true` | `ci-node` | With `test-command: auto`, a missing `test` script fails the job instead of warning. (pytest already fails when it collects no tests.) |
-| `coverage-threshold: "80"` | `ci-node` | Runs `vitest run` (needs `@vitest/coverage-v8` or `-istanbul`; Vitest wins when both are listed) or `jest` directly with coverage and fails when **line** coverage is below the threshold. This bypasses the `test` script: if it adds flags, env or a wrapper (`--project`, `NODE_OPTIONS`, dotenv), pass a custom `test-command` that writes `coverage/coverage-summary.json` (json-summary reporter). Set `test.coverage.include` (Vitest) or `collectCoverageFrom` (Jest), or files no test imports are left out of the total |
-| `coverage-threshold: "80"` | `ci-python` | Runs `pytest --cov` (installs pinned `pytest-cov` if missing) and fails when **total** coverage is below the threshold (`coverage report --precision=2 --fail-under`: compared at two decimals, so 79.5% fails an 80% threshold). Set `[tool.coverage.run] source` so only your code is measured (and unimported files still count). A custom `test-command` must leave `.coverage` data itself; run `coverage combine` after `coverage run -p` |
+| `require-tests: true` | `ci-node` | With `test-command: auto`, `package.json` must have a `test` script. This also applies when coverage runs Vitest or Jest directly. (pytest already fails when it collects no tests.) |
+| `coverage-threshold: "80"` | `ci-node` | Runs `vitest run` (needs `@vitest/coverage-v8` or `-istanbul`; Vitest wins when both are listed) or `jest` directly with coverage. The gate compares the proportion of covered **lines** with the threshold. The json-summary percentage must agree with the counts within 0.01 percentage points. If the `test` script adds flags, env or a wrapper (`--project`, `NODE_OPTIONS`, dotenv), pass a custom `test-command` that writes `coverage/coverage-summary.json` (json-summary reporter). Set `test.coverage.include` (Vitest) or `collectCoverageFrom` (Jest), or files no test imports are left out of the total |
+| `coverage-threshold: "80"` | `ci-python` | Runs `pytest --cov` (installs pinned `pytest-cov` if missing) and gates **total** coverage with `coverage report --precision=2 --fail-under`. At an 80% threshold, 79.5% fails and 79.996% rounds to 80.00% and passes. A 100% threshold requires full coverage. Set `[tool.coverage.run] source` so only your code is measured and unimported files still count. A custom `test-command` must leave `.coverage` data. Run `coverage combine` after `coverage run -p` |
+
+Both workflows reject a coverage threshold paired with an empty `test-command`.
 
 The threshold is a number from 0 to 100. Coverage files left in the checkout are deleted before
 the tests run, so only this run's data counts. Each run writes a coverage table to the job summary,
@@ -276,11 +280,17 @@ The summary counts untagged pins both per repository and per call. Tests:
 - Tags `v1.x.y` are immutable; `v1` moves to the latest `v1.x.y`. Callers pin a SHA.
 - Every action is pinned by SHA. Security binaries are pinned by version **and** SHA-256. After
   Renovate bumps a `*_VERSION`, run `scripts/tool-checksums.sh` and paste the new `*_SHA256`.
+- Release downloads for Gitleaks, OSV-Scanner, Trivy and actionlint retry transient HTTP errors and
+  timeouts up to three times. An attempt is capped at 90 seconds, with retries allowed to start
+  within 180 seconds of the first attempt. The workflow checks SHA-256 before making the tool
+  available. The [loopback tests](tests/tool_download_test.py) cover recovery, permanent errors,
+  the retry limit and a checksum mismatch after a retry.
 - [`self-test.yml`](.github/workflows/self-test.yml) runs actionlint, shellcheck and the security
   scan on this repository, calls `ci-node` / `ci-python` / `design-floor` on the fixtures in `tests/fixtures/`, and
   runs [`tests/gates_test.py`](tests/gates_test.py), which executes the gate and Test step scripts
   against crafted inputs to prove the failure paths (below threshold, missing or stale data,
-  zero lines, invalid thresholds, `require-tests`), and [`tests/deploy_test.py`](tests/deploy_test.py),
+  zero lines, invalid percentages and thresholds, `require-tests`). The OSV exit tests check that a
+  checkout failure cannot be reported as a repository without dependencies. It also runs [`tests/deploy_test.py`](tests/deploy_test.py),
   which runs every deploy step script against a local stub of the GitHub, Railway and Vercel APIs
   (refused ref, stale commit, failed or wrong-commit deployment, smoke failures, rollback hint, and
   verify mode: waiting for Railway's deployment, superseded, never started, read-only calls).

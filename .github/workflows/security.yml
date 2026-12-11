@@ -89,7 +89,8 @@ jobs:
         run: |
           bin="$RUNNER_TEMP/bin"; mkdir -p "$bin"; cd "$RUNNER_TEMP"
           f="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
-          curl -fsSL -o "$f" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$f"
+          curl -fsSL --retry 3 --retry-max-time 180 --connect-timeout 15 --max-time 90 \
+            -o "$f" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$f"
           echo "$GITLEAKS_SHA256  $f" | sha256sum -c -
           tar -xzf "$f" -C "$bin" gitleaks
           echo "$bin" >> "$GITHUB_PATH"
@@ -217,7 +218,7 @@ jobs:
       - name: Install OSV-Scanner ${{ env.OSV_SCANNER_VERSION }}
         run: |
           bin="$RUNNER_TEMP/bin"; mkdir -p "$bin"
-          curl -fsSL -o "$bin/osv-scanner" \
+          curl -fsSL --retry 3 --retry-max-time 180 --connect-timeout 15 --max-time 90 -o "$bin/osv-scanner" \
             "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
           echo "$OSV_SCANNER_SHA256  $bin/osv-scanner" | sha256sum -c -
           chmod +x "$bin/osv-scanner"
@@ -228,11 +229,16 @@ jobs:
           set +e
           osv-scanner scan source --recursive --format sarif --output-file "$RUNNER_TEMP/osv.sarif" .
           code=$?
+          set -e
           osv-scanner scan source --recursive --format table . || true
           # 0 = clean, 1 = vulnerabilities found, 128 = no packages found. 128 is only a pass when the
           # repository really has no lockfile/manifest; otherwise a file failed to parse (fail closed).
           if [ "$code" = 128 ]; then
-            manifests=$(git ls-files | grep -E '(^|/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lock|requirements[^/]*\.txt|uv\.lock|poetry\.lock|Pipfile\.lock|pdm\.lock|go\.mod|Cargo\.lock|Gemfile\.lock|composer\.lock|pom\.xml|gradle\.lockfile|pubspec\.lock|packages\.lock\.json|mix\.lock)$' || true)
+            if ! tracked=$(git ls-files); then
+              echo "::error::Could not read the Git checkout to confirm that there are no dependency manifests."
+              exit 1
+            fi
+            manifests=$(grep -E '(^|/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lock|requirements[^/]*\.txt|uv\.lock|poetry\.lock|Pipfile\.lock|pdm\.lock|go\.mod|Cargo\.lock|Gemfile\.lock|composer\.lock|pom\.xml|gradle\.lockfile|pubspec\.lock|packages\.lock\.json|mix\.lock)$' <<< "$tracked" || true)
             if [ -z "$manifests" ]; then echo "No lockfiles or manifests in the repository; nothing to scan."; exit 0; fi
             echo "::error::OSV-Scanner extracted no packages, but these files exist:"; echo "$manifests"
             exit 1
@@ -268,7 +274,8 @@ jobs:
         run: |
           bin="$RUNNER_TEMP/bin"; mkdir -p "$bin"; cd "$RUNNER_TEMP"
           f="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
-          curl -fsSL -o "$f" "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/$f"
+          curl -fsSL --retry 3 --retry-max-time 180 --connect-timeout 15 --max-time 90 \
+            -o "$f" "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/$f"
           echo "$TRIVY_SHA256  $f" | sha256sum -c -
           tar -xzf "$f" -C "$bin" trivy
           echo "$bin" >> "$GITHUB_PATH"

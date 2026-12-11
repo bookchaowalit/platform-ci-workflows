@@ -5,6 +5,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -28,7 +29,8 @@ jobs:
       - name: Install actionlint ${{ env.ACTIONLINT_VERSION }}
         run: |
           f="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
-          curl -fsSL -o "$RUNNER_TEMP/$f" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/$f"
+          curl -fsSL --retry 3 --retry-max-time 180 --connect-timeout 15 --max-time 90 \
+            -o "$RUNNER_TEMP/$f" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/$f"
           echo "$ACTIONLINT_SHA256  $RUNNER_TEMP/$f" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/$f" -C "$RUNNER_TEMP" actionlint
       - name: actionlint (with shellcheck)
@@ -71,6 +73,10 @@ jobs:
           node-version: "22"
       - name: Gate script tests
         run: uv run --no-project --with "pyyaml==$PYYAML_VERSION" --with "coverage==$COVERAGE_VERSION" python tests/gates_test.py
+      - name: OSV scanner exit tests
+        run: uv run --no-project --with "pyyaml==$PYYAML_VERSION" python tests/scanner_exit_test.py
+      - name: Tool download tests
+        run: uv run --no-project --with "pyyaml==$PYYAML_VERSION" python tests/tool_download_test.py
 
   adoption-tests:
     # scripts/adoption_report.py against throwaway git histories and a GitHub API stub:

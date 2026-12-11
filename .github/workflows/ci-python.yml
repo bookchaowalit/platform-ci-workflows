@@ -29,7 +29,7 @@ on:
         default: "3.13"
       install-command:
         description: >-
-          "auto": uv.lock -> uv sync --frozen --all-extras; requirements-dev.txt / requirements.txt -> uv pip install -r;
+          "auto": uv.lock -> uv sync --locked --all-extras; requirements-dev.txt / requirements.txt -> uv pip install -r;
           pyproject.toml -> uv pip install -e ".[dev]" (falls back to -e .). "" skips.
         type: string
         default: auto
@@ -123,7 +123,7 @@ jobs:
             [ -d .venv ] || uv venv .venv
             eval "$CMD"
           elif [ -f uv.lock ]; then
-            uv sync --frozen --all-extras
+            uv sync --locked --all-extras
           else
             uv venv .venv
             if [ -f requirements-dev.txt ] || [ -f requirements.txt ]; then
@@ -194,11 +194,15 @@ jobs:
           fi
 
       - name: Test
-        if: inputs.test-command != ''
+        if: inputs.test-command != '' || inputs.coverage-threshold != ''
         env:
           CMD: ${{ inputs.test-command }}
           THRESHOLD: ${{ inputs.coverage-threshold }}
         run: |
+          if [ -z "$CMD" ]; then
+            echo "::error::coverage-threshold requires tests. Set test-command to auto or a command."
+            exit 1
+          fi
           # Committed or stale coverage data must not satisfy the gate.
           if [ -n "$THRESHOLD" ]; then rm -f .coverage .coverage.*; fi
           if [ "$CMD" != auto ]; then eval "$CMD"; exit; fi

@@ -46,12 +46,13 @@ on:
         type: string
         default: auto
       require-tests:
-        description: With test-command auto, fail (instead of warn) when package.json has no `test` script. Part of the TDD standard.
+        description: With test-command auto, require a `test` script in package.json even when running coverage directly. Part of the TDD standard.
         type: boolean
         default: false
       coverage-threshold:
         description: >-
-          Minimum line coverage in percent, e.g. "80". "" turns the gate off. With test-command auto,
+          Minimum line coverage in percent, computed from covered and total lines. "" turns the gate off.
+          A coverage gate requires tests. With test-command auto,
           `vitest run` or `jest` runs with coverage and writes coverage/coverage-summary.json;
           a custom test-command must write that file itself.
         type: string
@@ -183,18 +184,27 @@ jobs:
           fi
 
       - name: Test
-        if: inputs.test-command != ''
+        if: inputs.test-command != '' || inputs.coverage-threshold != ''
         env:
           CMD: ${{ inputs.test-command }}
           PM: ${{ steps.pm.outputs.manager }}
           REQUIRE_TESTS: ${{ inputs.require-tests }}
           THRESHOLD: ${{ inputs.coverage-threshold }}
         run: |
+          if [ -z "$CMD" ]; then
+            echo "::error::coverage-threshold requires tests. Set test-command to auto or a command."
+            exit 1
+          fi
           # A committed or stale summary must not satisfy the gate.
           if [ -n "$THRESHOLD" ]; then rm -rf coverage; fi
           if [ "$CMD" != auto ]; then eval "$CMD"; exit; fi
           run_bin() { if [ "$PM" = npm ]; then npm exec -- "$@"; else pnpm exec "$@"; fi; }  # npm eats flags without `--`
           has_dep() { node -e 'const p=require("./package.json"); process.exit({...p.dependencies, ...p.devDependencies}[process.argv[1]] ? 0 : 1)' "$1"; }
+          has_test_script() { node -e 'process.exit(require("./package.json").scripts?.test ? 0 : 1)'; }
+          if [ "$REQUIRE_TESTS" = true ] && ! has_test_script; then
+            echo "::error::require-tests is on but package.json has no test script."
+            exit 1
+          fi
           if [ -n "$THRESHOLD" ]; then
             # Coverage needs a known runner: call it directly rather than through the `test` script.
             if has_dep vitest; then
@@ -206,11 +216,8 @@ jobs:
               echo "::error::coverage-threshold needs vitest or jest in package.json, or a custom test-command that writes coverage/coverage-summary.json."
               exit 1
             fi
-          elif node -e 'process.exit(require("./package.json").scripts?.test ? 0 : 1)'; then
+          elif has_test_script; then
             "$PM" run test
-          elif [ "$REQUIRE_TESTS" = true ]; then
-            echo "::error::require-tests is on but package.json has no test script."
-            exit 1
           else
             echo "::warning::No test script; tests skipped."
           fi
@@ -233,21 +240,34 @@ jobs:
             process.exit(1);
           }
           const { total } = JSON.parse(fs.readFileSync(file, "utf8"));
-          if (!total.lines.total) {
+          const lines = total?.lines;
+          if (!Number.isSafeInteger(lines?.total) || lines.total < 0 ||
+              !Number.isSafeInteger(lines.covered) || lines.covered < 0 || lines.covered > lines.total ||
+              !Number.isFinite(lines.pct) || lines.pct < 0 || lines.pct > 100) {
+            console.log(`::error::Invalid line coverage in ${file}; expected valid line counts and a numeric percentage from 0 to 100.`);
+            process.exit(1);
+          }
+          if (lines.total === 0) {
             console.log("::error::Coverage measured no lines; check the coverage include/exclude settings.");
             process.exit(1);
           }
-          const rows = ["lines", "statements", "functions", "branches"]
-            .map((k) => `| ${k} | ${total[k].covered}/${total[k].total} | ${total[k].pct}% |`);
-          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
-            `### Coverage (gate: lines >= ${threshold}%)\n\n| Metric | Covered | % |\n|---|---|---|\n${rows.join("\n")}\n\n`);
-          if (total.lines.pct < threshold) {
-            console.log(`::error::Line coverage ${total.lines.pct}% is below the ${threshold}% threshold.`);
+          const linePct = 100 * lines.covered / lines.total;
+          // Reporters may truncate or round the displayed value to two decimal places.
+          if (Math.abs(linePct - lines.pct) > 0.01 + 1e-9) {
+            console.log(`::error::Reported line coverage ${lines.pct}% does not match line counts ${lines.covered}/${lines.total}. Expected agreement within 0.01 percentage points.`);
             process.exit(1);
           }
-          console.log(`Line coverage ${total.lines.pct}% meets the ${threshold}% threshold.`);
-          if (total.lines.pct >= threshold + 2) {
-            console.log(`::notice::Line coverage ${total.lines.pct}% is 2+ points above the threshold; raise coverage-threshold to ${Math.floor(total.lines.pct)} (ratchet).`);
+          const rows = ["lines", "statements", "functions", "branches"]
+            .map((k) => `| ${k} | ${total[k].covered}/${total[k].total} | ${k === "lines" ? linePct : total[k].pct}% |`);
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+            `### Coverage (gate: lines >= ${threshold}%)\n\n| Metric | Covered | % |\n|---|---|---|\n${rows.join("\n")}\n\n`);
+          if (linePct < threshold) {
+            console.log(`::error::Line coverage ${linePct}% is below the ${threshold}% threshold.`);
+            process.exit(1);
+          }
+          console.log(`Line coverage ${linePct}% meets the ${threshold}% threshold.`);
+          if (linePct >= threshold + 2) {
+            console.log(`::notice::Line coverage ${linePct}% is 2+ points above the threshold; raise coverage-threshold to ${Math.floor(linePct)} (ratchet).`);
           }
           EOF
 
