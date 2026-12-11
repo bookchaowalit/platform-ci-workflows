@@ -11,6 +11,8 @@
 #
 # Repo-level tuning files are picked up automatically:
 #   .gitleaks.toml / .gitleaksignore, .semgrepignore, osv-scanner.toml, .trivyignore(.yaml)
+# Trivy never reads the checkout's trivy.yaml (it could load Rego checks or change flags), and on a
+# pull request it takes .trivyignore(.yaml) from the base commit, so a PR cannot hide its own findings.
 name: security
 
 on:
@@ -270,6 +272,20 @@ jobs:
         with:
           persist-credentials: false
 
+      # A pull request's suppressions come from its base commit: a PR cannot hide its own findings
+      # by editing .trivyignore(.yaml). Changed ignore files take effect once merged.
+      - name: Checkout base ignore files
+        if: github.event_name == 'pull_request' || github.event_name == 'pull_request_target'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .trivy-base
+          persist-credentials: false
+          sparse-checkout: |
+            .trivyignore
+            .trivyignore.yaml
+          sparse-checkout-cone-mode: false
+
       - name: Install Trivy ${{ env.TRIVY_VERSION }}
         run: |
           bin="$RUNNER_TEMP/bin"; mkdir -p "$bin"; cd "$RUNNER_TEMP"
@@ -321,12 +337,24 @@ jobs:
           TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy-cache
           SEVERITY: ${{ inputs.trivy-severity }}
           SCANNERS: ${{ inputs.trivy-scanners }}
+          EVENT: ${{ github.event_name }}
         run: |
+          # Never the checkout's trivy.yaml (Trivy loads ./trivy.yaml by default, and it can add
+          # Rego checks, data or flags): an empty config file stands in for it.
+          config="$RUNNER_TEMP/trivy-config.yaml"
+          echo "# empty: the checkout's trivy.yaml is not used" > "$config"
           # The DB is already downloaded (previous step), so neither run touches the network for it.
-          common=(fs --skip-db-update --timeout 10m --scanners "$SCANNERS" --severity "$SEVERITY" --ignore-unfixed --skip-dirs node_modules --skip-dirs .venv)
-          # .trivyignore is read by default; the YAML form (with paths and statements) must be named.
-          if [ -f .trivyignore.yaml ]; then common+=(--ignorefile .trivyignore.yaml); fi
-          common+=(.)
+          common=(fs --config "$config" --skip-db-update --timeout 10m --scanners "$SCANNERS" --severity "$SEVERITY" --ignore-unfixed --skip-dirs node_modules --skip-dirs .venv --skip-dirs .trivy-base)
+          # Suppressions: on a pull request from the base commit (.trivy-base), otherwise from the
+          # checkout. The YAML form (with paths and statements) wins over .trivyignore, as before.
+          # Always named explicitly, so Trivy never falls back to the PR's own ./.trivyignore.
+          src=.
+          if [ "$EVENT" = pull_request ] || [ "$EVENT" = pull_request_target ]; then src=.trivy-base; fi
+          if [ -f "$src/.trivyignore.yaml" ]; then ignore="$src/.trivyignore.yaml"
+          elif [ -f "$src/.trivyignore" ]; then ignore="$src/.trivyignore"
+          else ignore="$RUNNER_TEMP/trivyignore-none"; : > "$ignore"; fi
+          echo "Suppressions: $ignore"
+          common+=(--ignorefile "$ignore" .)
           trivy "${common[@]}" --format sarif --output "$RUNNER_TEMP/trivy.sarif"
           trivy "${common[@]}" --format table --exit-code 1
 

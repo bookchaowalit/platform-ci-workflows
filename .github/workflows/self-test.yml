@@ -77,6 +77,8 @@ jobs:
         run: uv run --no-project --with "pyyaml==$PYYAML_VERSION" python tests/scanner_exit_test.py
       - name: Tool download tests
         run: uv run --no-project --with "pyyaml==$PYYAML_VERSION" python tests/tool_download_test.py
+      - name: Trivy scan step tests
+        run: uv run --no-project --with "pyyaml==$PYYAML_VERSION" python tests/trivy_scan_test.py
 
   adoption-tests:
     # scripts/adoption_report.py against throwaway git histories and a GitHub API stub:
