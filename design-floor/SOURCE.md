@@ -8,7 +8,7 @@ move, except where the row names `platform-ops-cli`. This copy was made because 
 
 | File | From | SHA-256 |
 |---|---|---|
-| `check.mjs` (1.2.0) | `platform-ops-cli` @ `60f352e` | `9bac78cc35035cfc52045f414e4d7876c29d90f1ec63c45abfd985334c85451c` |
+| `check.mjs` (1.2.1) | `platform-ops-cli` @ `c7a9dee` | `b32ef0db4cedd4c2b96ebcf74106127dcf78bb9ebcf10a9603aaa43177ae431a` |
 | `package.json` | `architecture-docs` @ `439db24` (dev dependencies only: typescript, @types/node) | `87c6454671c60c2e4b33acbcaf3906c23256d4431566492c00bf235791d3628b` |
 | `package-lock.json` | `architecture-docs` @ `439db24` | `abf854f0d567bec018deb66da55c7760e17df7acfe4df6af2de5c7f24bfaf8d2` |
 | `tsconfig.json` | `architecture-docs` @ `eb9dbca` (type check only: self-test `checker-typecheck` runs `tsc`) | `9003e3c75014f7a193fee2de10b706520a516d57c00d6d5bfdf98f19ed521b03` |
