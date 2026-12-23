@@ -1,30 +1,33 @@
 #!/usr/bin/env python3
 """security.yml: a report that cannot be stored is a warning; a scan that fails still fails the job."""
 
-import re
 import unittest
 from pathlib import Path
 
+import yaml
+
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "security.yml"
-JOBS = ("gitleaks", "semgrep", "osv-scanner", "trivy-fs")
-
-
-def steps(job: str) -> dict[str, str]:
-    text = WORKFLOW.read_text(encoding="utf-8")
-    body = re.search(rf"^  {re.escape(job)}:\n(.*?)(?=^  \S|\Z)", text, re.S | re.M).group(1)
-    assert "\n    continue-on-error" not in body, f"{job}: the whole job must not be allowed to fail"
-    return {part.split("\n", 1)[0]: part for part in re.split(r"^      - name: ", body, flags=re.M)[1:]}
+MAY_FAIL = {
+    "gitleaks": ["Upload report"],
+    "semgrep": ["Upload report"],
+    "osv-scanner": ["Upload report"],
+    "trivy-fs": ["Upload report", "Save vulnerability DB"],
+}
 
 
 class SecurityUploadTest(unittest.TestCase):
     def test_only_storing_may_fail(self) -> None:
-        for job in JOBS:
-            allowed = {name for name, step in steps(job).items() if re.search(r"^        continue-on-error: true", step, re.M)}
-            self.assertEqual(allowed - {"Save vulnerability DB"}, {"Upload report"}, job)
-
-    def test_every_job_has_a_scan_step(self) -> None:
-        for job in JOBS:
-            self.assertTrue([name for name in steps(job) if name.startswith("Scan")], job)
+        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        self.assertEqual(set(jobs), set(MAY_FAIL))
+        for name, job in jobs.items():
+            self.assertNotIn("continue-on-error", job, name)
+            # Any value counts, an expression too: only these steps may carry the key at all.
+            tolerant = [step.get("name") for step in job["steps"] if "continue-on-error" in step]
+            self.assertEqual(tolerant, MAY_FAIL[name], name)
+            for step in job["steps"]:
+                if step.get("name") in MAY_FAIL[name]:
+                    self.assertIs(step["continue-on-error"], True, name)
+                    self.assertRegex(step["uses"], r"^actions/(upload-artifact|cache/save)@", name)
 
 
 if __name__ == "__main__":
