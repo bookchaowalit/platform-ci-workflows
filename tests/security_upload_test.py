@@ -38,6 +38,28 @@ class SecurityUploadTest(unittest.TestCase):
         self.assertIs(tolerant[0]["continue-on-error"], True)
         self.assertRegex(tolerant[0]["uses"], r"^actions/upload-artifact@")
 
+    def test_image_scan_only_storing_may_fail(self) -> None:
+        jobs = yaml.safe_load(WORKFLOW.with_name("image-scan.yml").read_text(encoding="utf-8"))["jobs"]
+        tolerant = [s.get("name") for job in jobs.values() for s in job["steps"] if "continue-on-error" in s]
+        self.assertEqual(tolerant, ["Upload report"])
+
+    def test_private_reports_are_kept_for_less_time(self) -> None:
+        for file, days in {"security.yml": 3, "image-scan.yml": 3, "design-floor.yml": 7}.items():
+            jobs = yaml.safe_load(WORKFLOW.with_name(file).read_text(encoding="utf-8"))["jobs"]
+            uploads = [
+                step
+                for job in jobs.values()
+                for step in job["steps"]
+                if step.get("uses", "").startswith("actions/upload-artifact@")
+            ]
+            self.assertTrue(uploads, file)
+            for step in uploads:
+                self.assertEqual(
+                    step["with"]["retention-days"],
+                    f"${{{{ github.event.repository.private && {days} || 14 }}}}",
+                    file,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
