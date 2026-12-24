@@ -138,7 +138,9 @@ lower it without a recorded exception.
 | OSV-Scanner | any known vulnerability, or a lockfile it could not parse | every lockfile / manifest |
 | Trivy fs | fixable `HIGH`/`CRITICAL` vuln or misconfiguration. The vulnerability DB is downloaded in its own step (3 tries; skipped when `vuln` is off; one cache entry per DB build), so a slow cold download on a shared runner host cannot time out the scan, which gets `--timeout 10m` (v1.6.4) | whole checkout, minus `node_modules` and `.venv`. The checkout's `trivy.yaml` is never read; on a pull request `.trivyignore(.yaml)` comes from the base commit, so a PR cannot suppress its own findings (v1.6.13) |
 
-Every scanner uploads its SARIF report as a workflow artifact (14 days). Code-scanning upload is
+Every scanner uploads its SARIF report as a workflow artifact, kept 14 days in a public repository
+and 3 in a private one (design-floor reports: 14 and 7), because private repositories share a small
+storage quota. A report that cannot be stored is a warning; the scan step alone decides the job. Code-scanning upload is
 not used, because private repositories on the free plan cannot receive it.
 
 Suppress a finding only with a written reason, in the repository's own file:

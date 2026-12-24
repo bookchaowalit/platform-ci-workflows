@@ -201,4 +201,4 @@ jobs:
           name: ${{ steps.check.outputs.artifact || 'design-floor' }}
           path: ${{ runner.temp }}/design-floor
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: ${{ github.event.repository.private && 7 || 14 }} # private storage is a small shared quota

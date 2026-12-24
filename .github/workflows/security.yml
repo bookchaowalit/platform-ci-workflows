@@ -131,7 +131,7 @@ jobs:
           name: gitleaks-sarif
           path: ${{ runner.temp }}/gitleaks.sarif
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: ${{ github.event.repository.private && 3 || 14 }} # private storage is a small shared quota
 
   semgrep:
     if: inputs.semgrep
@@ -204,7 +204,7 @@ jobs:
             ${{ runner.temp }}/semgrep.sarif
             ${{ runner.temp }}/semgrep.json
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: ${{ github.event.repository.private && 3 || 14 }} # private storage is a small shared quota
 
   osv-scanner:
     if: inputs.osv-scanner
@@ -257,7 +257,7 @@ jobs:
           name: osv-sarif
           path: ${{ runner.temp }}/osv.sarif
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: ${{ github.event.repository.private && 3 || 14 }} # private storage is a small shared quota
 
   trivy-fs:
     if: inputs.trivy
@@ -369,7 +369,7 @@ jobs:
           name: trivy-sarif
           path: ${{ runner.temp }}/trivy.sarif
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: ${{ github.event.repository.private && 3 || 14 }} # private storage is a small shared quota
 
       - name: Save vulnerability DB
         # Skip when nothing was downloaded (the restored entry already holds this exact DB).
