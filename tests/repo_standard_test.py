@@ -123,6 +123,28 @@ class Standard(unittest.TestCase):
         self.assertIn("swift test  # in ios/\nswift build -c release  # in ios/\n```", guide)
         self.assertNotIn("flutter", guide)
 
+    def test_a_matrix_is_read_run_by_run(self):
+        self.write({"README.md": "x\n", "ruff.toml": "", "sources/fx/a.py": "", "sources/defi/a.py": "", ".github/workflows/ci.yml": """jobs:
+  s:
+    strategy:
+      matrix:
+        python-version: ["3.9", "3.13"]
+        source: [fx, defi]
+        include:
+          - source: fx
+            cli: fx-data
+          - source: defi
+            cli: defi-data
+    uses: bookchaowalit/platform-ci-workflows/.github/workflows/ci-python.yml@%s
+    with:
+      working-directory: sources/${{ matrix.source }}
+      python-version: ${{matrix.python-version}}
+      test-command: ${{ matrix.cli }} check
+""" % ("a" * 40)})
+        self.assertEqual([(e["folder"], e["python"], e["test"]) for e in rs.commands(self.root)],
+                         [("sources/fx", "3.13", "fx-data check"), ("sources/defi", "3.13", "defi-data check")])
+        self.assertNotIn("matrix", rs.guide(self.root))
+
     def test_an_unpinned_call_is_named(self):
         self.write({"README.md": "x\n", ".github/workflows/ci.yml":
                     "jobs:\n  s:\n    uses: bookchaowalit/platform-ci-workflows/.github/workflows/security.yml@main\n"})

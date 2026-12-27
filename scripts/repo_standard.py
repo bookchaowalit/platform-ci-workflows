@@ -14,6 +14,7 @@ Needs PyYAML. What a repository is made of is read from its own CI: the ci-node 
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import re
 import subprocess
@@ -63,13 +64,34 @@ def workflows(root: Path) -> list[Path]:
     return sorted(p for p in (root / ".github" / "workflows").glob("*.y*ml"))
 
 
+def matrix_runs(job: dict) -> list[dict]:
+    """The inputs of each run of a job: `${{ matrix.x }}` replaced by its values."""
+    matrix, inputs = ((job.get("strategy") or {}).get("matrix")) or {}, job.get("with") or {}
+    if not isinstance(matrix, dict):
+        return [inputs]
+    axes = {k: v for k, v in matrix.items() if isinstance(v, list) and k not in ("include", "exclude")}
+    runs = [dict(zip(axes, combo, strict=True)) for combo in itertools.product(*axes.values())] if axes else []
+    for extra in matrix.get("include") or []:
+        same = [r for r in runs if all(r[k] == v for k, v in extra.items() if k in axes)]
+        for r in same:
+            r.update(extra)
+        if not same:
+            runs.append(dict(extra))
+
+    def fill(value: object, run: dict) -> object:
+        return re.sub(r"\$\{\{\s*matrix\.([\w-]+)\s*\}\}", lambda m: str(run.get(m[1], m[0])), value) if isinstance(value, str) else value
+
+    return [{k: fill(v, r) for k, v in inputs.items()} for r in runs or [{}]]
+
+
 def calls(root: Path) -> list[tuple[str, dict]]:
-    """(`uses:`, `with:`) of every job that calls a reusable workflow."""
+    """(`uses:`, `with:`) of every job that calls a reusable workflow, once for each run of a matrix."""
     found = []
     for path in workflows(root):
         doc = yaml.safe_load(path.read_text()) or {}
-        found += [(str(j["uses"]), j.get("with") or {}) for j in (doc.get("jobs") or {}).values()
-                  if j and "uses" in j and not re.fullmatch(r"(\$\{\{)?\s*false\s*(\}\})?", str(j.get("if", "")), re.I)]
+        found += [(str(j["uses"]), inputs) for j in (doc.get("jobs") or {}).values()
+                  if j and "uses" in j and not re.fullmatch(r"(\$\{\{)?\s*false\s*(\}\})?", str(j.get("if", "")), re.I)
+                  for inputs in matrix_runs(j)]
     return found
 
 
@@ -119,13 +141,21 @@ def node_version(root: Path, inputs: dict) -> str:
     return str(inputs.get("node-version", "22"))
 
 
+def release(inputs: dict) -> tuple[int, ...]:
+    return tuple(int(x) for x in re.findall(r"\d+", str(inputs.get("python-version", "3.13"))))
+
+
 def python_folders(root: Path) -> list[tuple[str, dict]]:
     out: dict[str, dict] = {}
     for name, inputs in jobs(root):
         d = str(inputs.get("working-directory", "."))
         # Several jobs may share a folder: the one that lints is the one that decides about formatting.
-        if name == "ci-python" and (d not in out or (out[d].get("lint-command") == "" != inputs.get("lint-command"))):
+        if name != "ci-python":
+            continue
+        if d not in out or (out[d].get("lint-command") == "" != inputs.get("lint-command")):
             out[d] = inputs
+        elif (out[d].get("lint-command") == "") == (inputs.get("lint-command") == "") and release(inputs) > release(out[d]):
+            out[d] = {**inputs, "format-check": inputs.get("format-check", True) and out[d].get("format-check", True)}
     return list(out.items())
 
 
