@@ -32,7 +32,7 @@ SKIP_HEAD = "# Changed by an open pull request when the formatter came in; remov
 BUMP = ("ci-node", "ci-python", "security", "image-scan")
 ENV_IGNORE = [".env", ".env.*", "!.env.example"]
 CALL = re.compile(r"platform-ci-workflows/\.github/workflows/([\w-]+)\.yml@")
-TOOLS = re.compile(r"(\./gradlew|swift|xcodebuild|flutter|dart|go|cargo|dotnet|terraform|make|task|python3?|uvx?|node|npx|npm|rojo|selene|stylua)\s")
+TOOLS = re.compile(r"bash scripts/|\./scripts/|(\./gradlew|swift|xcodebuild|flutter|dart|go|cargo|dotnet|terraform|make|task|python3?|uvx?|node|npx|npm|rojo|selene|stylua)\s")
 GENERATED = "<!-- commands: platform-ci-workflows scripts/repo_standard.py -->"
 
 
