@@ -17,7 +17,8 @@
 #       runner: '["self-hosted","linux","x64","docker"]'   # private repos only
 #       dockerfile: Dockerfile
 #
-# .trivyignore / .trivyignore.yaml in the repository root are honoured, as in security.yml.
+# .trivyignore / .trivyignore.yaml in the repository root are honoured as in security.yml: on a pull
+# request the base commit's file counts, and the checkout's trivy.yaml is never read.
 name: image-scan
 
 on:
@@ -121,16 +122,44 @@ jobs:
           docker save "$IMAGE" -o "$RUNNER_TEMP/image.tar"
           ls -la "$RUNNER_TEMP/image.tar"
 
+      # After the build, so the folder never enters the build context. A pull request's suppressions
+      # come from its base commit: it cannot hide its own findings.
+      - name: Clear the path for the base ignore files
+        if: github.event_name == 'pull_request' || github.event_name == 'pull_request_target'
+        # A pull request could put a link here; the checkout below would follow it out of the workspace.
+        run: rm -rf -- .trivy-base
+
+      - name: Checkout base ignore files
+        if: github.event_name == 'pull_request' || github.event_name == 'pull_request_target'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .trivy-base
+          persist-credentials: false
+          sparse-checkout: |
+            .trivyignore
+            .trivyignore.yaml
+          sparse-checkout-cone-mode: false
+
       - name: Scan image
         env:
           TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy-cache
           SEVERITY: ${{ inputs.severity }}
           IGNORE_UNFIXED: ${{ inputs.ignore-unfixed }}
           FAIL: ${{ inputs.fail-on-findings }}
+          EVENT: ${{ github.event_name }}
         run: |
-          common=(image --input "$RUNNER_TEMP/image.tar" --scanners vuln --severity "$SEVERITY")
+          config="$RUNNER_TEMP/trivy-config.yaml"
+          echo "# empty: the checkout's trivy.yaml is not used" > "$config"
+          common=(image --config "$config" --input "$RUNNER_TEMP/image.tar" --scanners vuln --severity "$SEVERITY")
           if [ "$IGNORE_UNFIXED" = true ]; then common+=(--ignore-unfixed); fi
-          if [ -f .trivyignore.yaml ]; then common+=(--ignorefile .trivyignore.yaml); fi
+          src=.
+          if [ "$EVENT" = pull_request ] || [ "$EVENT" = pull_request_target ]; then src=.trivy-base; fi
+          if [ -f "$src/.trivyignore.yaml" ]; then ignore="$src/.trivyignore.yaml"
+          elif [ -f "$src/.trivyignore" ]; then ignore="$src/.trivyignore"
+          else ignore="$RUNNER_TEMP/trivyignore-none"; : > "$ignore"; fi
+          echo "Suppressions: $ignore"
+          common+=(--ignorefile "$ignore")
           trivy "${common[@]}" --format sarif --output "$RUNNER_TEMP/trivy-image.sarif"
           trivy "${common[@]}" --skip-db-update --format json --output "$RUNNER_TEMP/trivy-image.json"
           # Counts per severity for the job summary (report-only callers read it there).
