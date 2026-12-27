@@ -41,9 +41,16 @@ def tracked(root: Path) -> list[str]:
 
 def ignores_env(root: Path) -> bool:
     """Git itself says whether environment files stay out, however the rule is written."""
-    names = [".env", ".env.local", ".env.production"]
+    names = [".env", ".env.local", ".env.production", "apps/web/.env.local"]
     out = subprocess.run(["git", "-C", str(root), "check-ignore", "--no-index", *names], capture_output=True, text=True).stdout
     return out.split() == names
+
+
+def formats(uses: str) -> bool:
+    """The pinned ci-node has the Format step (v1.9.0), read from this repository's own history."""
+    show = subprocess.run(["git", "-C", str(HERE.parent), "show", f"{uses.rsplit('@', 1)[-1]}:.github/workflows/ci-node.yml"],
+                          capture_output=True, text=True)
+    return "- name: Format\n" in show.stdout
 
 
 def env_file(name: str) -> bool:
@@ -61,7 +68,7 @@ def calls(root: Path) -> list[tuple[str, dict]]:
     for path in workflows(root):
         doc = yaml.safe_load(path.read_text()) or {}
         found += [(str(j["uses"]), j.get("with") or {}) for j in (doc.get("jobs") or {}).values()
-                  if j and "uses" in j and j.get("if") is not False]
+                  if j and "uses" in j and not re.fullmatch(r"(\$\{\{)?\s*false\s*(\}\})?", str(j.get("if", "")), re.I)]
     return found
 
 
@@ -85,9 +92,11 @@ def is_app(pkg: dict | None) -> bool:
 
 
 def manager(folder: Path) -> str:
-    if (folder / "pnpm-lock.yaml").exists():
-        return "pnpm"
-    return "yarn" if (folder / "yarn.lock").exists() else "npm"
+    """The choice ci-node makes: pnpm, then npm. Yarn only where nothing else is locked."""
+    for lock, name in (("pnpm-lock.yaml", "pnpm"), ("package-lock.json", "npm"), ("yarn.lock", "yarn")):
+        if (folder / lock).exists():
+            return name
+    return "npm"
 
 
 def node_folders(root: Path) -> list[tuple[str, dict]]:
@@ -181,6 +190,11 @@ def check(root: Path) -> list[str]:
         need(not env_file(f), f"{f} is in Git")
     need(workflows(root), "no CI workflow")
     need(any("/.github/workflows/security.yml" in uses for uses, _ in calls(root)), "the shared security scan does not run")
+    for uses, _ in calls(root):
+        m = CALL.search(uses)
+        if m:
+            need(re.search(r"@[0-9a-f]{40}$", uses), f"{m[1]} is not pinned to a commit")
+            need(m[1] != "ci-node" or formats(uses), "the pinned ci-node does not check the format")
     for d, inputs in node_folders(root):
         folder, pkg = root / d, package(root / d)
         scripts, at = pkg.get("scripts", {}), "" if d == "." else f"{d}: "
@@ -202,6 +216,9 @@ def check(root: Path) -> list[str]:
     for d, inputs in python_folders(root):
         at = "" if d == "." else f"{d}: "
         need(ruff_config(root, root / d), at + "no Ruff rules")
+        project = root / d / "pyproject.toml"
+        if project.exists() and inputs.get("install-command", "auto") == "auto" and re.search(r"^dependencies\s*=\s*\[\s*[^\]\s]", project.read_text(), re.M):
+            need((root / d / "uv.lock").exists() or any((root / d).glob("requirements*.txt")), at + "no uv.lock")
         if inputs.get("lint-command", "auto") == "auto":
             need(inputs.get("format-check", True), at + "CI does not check the Python format")
     return gaps
@@ -278,6 +295,8 @@ def format_check_off(text: str) -> set[int]:
         if "uses" in parts and "/ci-python.yml@" in parts["uses"][1].value:
             key, value = items(parts.get("with", (None, None))[1]).get("format-check", (None, None))
             if key and value.value == "false":
+                if not re.fullmatch(r"\s*format-check:\s*false\s*(#.*)?", text.splitlines()[key.start_mark.line]):
+                    raise SystemExit("format-check: false shares its line with other settings; edit it by hand")
                 lines.add(key.start_mark.line)
     return lines
 
@@ -333,7 +352,7 @@ def apply(root: Path, release: str = "", sha: str = "", skip: list[str] = ()) ->
                 conf["formatter"]["includes"] = ["**", *(f"!{f}" for f in mine)]
             (folder / "biome.json").write_text(json.dumps(conf, indent=2) + "\n")
         elif lint == "eslint":
-            if not any(folder.glob(".prettierrc*")) and "prettier" not in pkg:
+            if not any(folder.glob(".prettierrc*")) and not any(folder.glob("prettier.config.*")) and "prettier" not in pkg:
                 (folder / ".prettierrc.json").write_text((HERE / "prettierrc.json").read_text())
             path = folder / ".prettierignore"
             text = path.read_text() if path.exists() else (HERE / "prettierignore").read_text()

@@ -16,6 +16,8 @@ USES = "    uses: bookchaowalit/platform-ci-workflows/.github/workflows/{}.yml@"
 
 class Standard(unittest.TestCase):
     def setUp(self):
+        real, rs.formats = rs.formats, lambda uses: SHA in uses
+        self.addCleanup(setattr, rs, "formats", real)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = pathlib.Path(tmp.name)
@@ -62,9 +64,9 @@ class Standard(unittest.TestCase):
 
     def test_a_project_without_a_linter_gets_biome(self):
         self.ci(("ci-node", ""), ("security", ""))
-        self.write({"README.md": "x\n", "package-lock.json": {}, "src/a.ts": "",
+        self.write({"README.md": "x\n", "package-lock.json": {}, "yarn.lock": "", "prettier.config.js": "", "src/a.ts": "",
                     "package.json": {"scripts": {"test": "vitest run"}, "devDependencies": {"vitest": "5"}}})
-        rs.apply(self.root, skip=["src/a.ts"])
+        rs.apply(self.root, "v9.9.9", SHA, ["src/a.ts"])
         self.assertEqual(self.gaps(), [])
         self.assertEqual(json.loads((self.root / "biome.json").read_text())["formatter"]["includes"], ["**", "!src/a.ts"])
         self.assertFalse((self.root / ".prettierrc.json").exists())
@@ -89,15 +91,28 @@ class Standard(unittest.TestCase):
                     "package-lock.json": {"packages": {"": {"devDependencies": {"vitest": "5"}}}}})
         rs.apply(self.root)
         subprocess.run(["git", "-C", str(self.root), "add", "-Af"], check=True)
-        self.assertEqual(rs.check(self.root), [".env.production is in Git", "the lockfile is behind package.json"])
+        self.assertEqual(rs.check(self.root), [".env.production is in Git", "the pinned ci-node does not check the format",
+                                               "the lockfile is behind package.json"])
+
+    def test_a_setting_on_a_shared_line_is_left_for_a_person(self):
+        self.ci(("ci-python", "    with: {working-directory: api, format-check: false}\n"), ("security", ""))
+        self.write({"api/a.py": "", "README.md": "x\n"})
+        with self.assertRaises(SystemExit):
+            rs.apply(self.root)
+
+    def test_an_unpinned_call_is_named(self):
+        self.write({"README.md": "x\n", ".github/workflows/ci.yml":
+                    "jobs:\n  s:\n    uses: bookchaowalit/platform-ci-workflows/.github/workflows/security.yml@main\n"})
+        rs.apply(self.root)
+        self.assertEqual(self.gaps(), ["security is not pinned to a commit"])
 
     def test_what_a_repository_wrote_itself_is_kept(self):
         self.ci(("security", ""))
-        self.write({"README.md": "x\n", "AGENTS.md": "mine\n", "CLAUDE.md": "mine too\n", ".gitignore": "/.env*\n"})
+        self.write({"README.md": "x\n", "AGENTS.md": "mine\n", "CLAUDE.md": "mine too\n", ".gitignore": ".env*\n"})
         rs.apply(self.root)
         self.assertEqual(self.gaps(), [])
         self.assertEqual((self.root / "AGENTS.md").read_text(), "mine\n")
-        self.assertEqual((self.root / ".gitignore").read_text(), "/.env*\n")
+        self.assertEqual((self.root / ".gitignore").read_text(), ".env*\n")
 
     def test_details_a_review_found(self):
         self.write({".github/workflows/ci.yml": """jobs:
@@ -116,7 +131,7 @@ class Standard(unittest.TestCase):
       node-version-file: .node-version
       format-command: ""
   security:
-    if: false
+    if: ${{ false }}
     uses: bookchaowalit/platform-ci-workflows/.github/workflows/security.yml@x
 """ % ("a" * 40, "a" * 40), "ruff.toml": "line-length = 120\n", "api/a.py": "", ".node-version": "24\n", ".prettierignore": "x/\n",
                     "yarn.lock": "", "a.js": "", "package.json": {"scripts": {"test": "x"}, "devDependencies": {"eslint": "9"}},
