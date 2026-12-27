@@ -25,7 +25,7 @@ import yaml
 HERE = Path(__file__).resolve().parent.parent / "standard"
 PRETTIER = "3.10.3"
 BIOME = "2.6.12"
-CODE = "ts,tsx,js,jsx,mjs,cjs,mts,cts,css,scss"
+CODE = "ts,tsx,js,jsx,mjs,cjs,mts,cts"  # not CSS: tests read some style sheets as text
 PRETTIER_GLOB = f'"**/*.{{{CODE}}}"'
 SKIP_HEAD = "# Changed by an open pull request when the formatter came in; remove a line once its file is formatted."
 BUMP = ("ci-node", "ci-python", "security", "image-scan")
@@ -46,6 +46,11 @@ def ignores_env(root: Path) -> bool:
     return out.split() == names
 
 
+def env_file(name: str) -> bool:
+    base = name.rsplit("/", 1)[-1]
+    return bool(re.fullmatch(r"\.env(\..+)?", base)) and not re.search(r"example|sample|template|dist$", base)
+
+
 def workflows(root: Path) -> list[Path]:
     return sorted(p for p in (root / ".github" / "workflows").glob("*.y*ml"))
 
@@ -55,7 +60,8 @@ def calls(root: Path) -> list[tuple[str, dict]]:
     found = []
     for path in workflows(root):
         doc = yaml.safe_load(path.read_text()) or {}
-        found += [(str(j["uses"]), j.get("with") or {}) for j in (doc.get("jobs") or {}).values() if j and "uses" in j]
+        found += [(str(j["uses"]), j.get("with") or {}) for j in (doc.get("jobs") or {}).values()
+                  if j and "uses" in j and j.get("if") is not False]
     return found
 
 
@@ -89,9 +95,18 @@ def node_folders(root: Path) -> list[tuple[str, dict]]:
     out: dict[str, dict] = {}
     for name, inputs in jobs(root):
         if name == "ci-node":
-            out.setdefault(str(inputs.get("working-directory", ".")), inputs)
-    out.setdefault(".", {})
+            d = str(inputs.get("working-directory", "."))
+            out.setdefault(d, {"working-directory": d, **inputs})
+    out.setdefault(".", {})  # empty: CI does not run it as a Node project
     return [(d, i) for d, i in out.items() if is_app(package(root / d))]
+
+
+def node_version(root: Path, inputs: dict) -> str:
+    """The Node version CI uses: from the file it names, or the input."""
+    file = root / str(inputs.get("node-version-file") or "-")
+    if file.is_file() and file.name != "package.json":
+        return file.read_text().strip()
+    return str(inputs.get("node-version", "22"))
 
 
 def python_folders(root: Path) -> list[tuple[str, dict]]:
@@ -130,7 +145,7 @@ def commands(root: Path) -> list[dict]:
         scripts = pkg.get("scripts", {})
         install = {"npm": "npm ci", "pnpm": "pnpm install --frozen-lockfile", "yarn": "yarn install --immutable"}[pm]
         run = "npm run " if pm == "npm" else pm + " "
-        out.append({"folder": d, "kind": "node", "node": str(inputs.get("node-version", "22")), "install": install,
+        out.append({"folder": d, "kind": "node", "node": node_version(root, inputs), "install": install,
                     **{k: run + k for k in ("dev", "format", "check") if k in scripts}})
     for d, inputs in python_folders(root):
         folder = root / d
@@ -162,6 +177,8 @@ def check(root: Path) -> list[str]:
         need((root / ".editorconfig").read_text() == (HERE / "editorconfig").read_text(), ".editorconfig differs")
     if ".gitignore" in files:
         need(ignores_env(root), ".gitignore lets .env files in")
+    for f in files:
+        need(not env_file(f), f"{f} is in Git")
     need(workflows(root), "no CI workflow")
     need(any("/.github/workflows/security.yml" in uses for uses, _ in calls(root)), "the shared security scan does not run")
     for d, inputs in node_folders(root):
@@ -170,6 +187,11 @@ def check(root: Path) -> list[str]:
         # ci-node installs with npm or pnpm only; a project CI does not know may use Yarn.
         accepted = ("package-lock.json", "pnpm-lock.yaml", *(() if inputs else ("yarn.lock",)))
         need(any((x if d == "." else f"{d}/{x}") in files for x in accepted), at + "no lockfile")
+        lock = folder / "package-lock.json"
+        if lock.exists():
+            locked = json.loads(lock.read_text()).get("packages", {}).get("", {})
+            need(all(locked.get(k, {}) == pkg.get(k, {}) for k in ("dependencies", "devDependencies")), at + "the lockfile is behind package.json")
+        need(inputs.get("format-command", "auto") != "", at + "CI skips the format check")
         for s in ("lint", "format", "format:check", "check"):
             need(s in scripts, f"{at}no `{s}` script")
         need("tsconfig.json" not in {p.name for p in folder.iterdir()} or "typecheck" in scripts, at + "no `typecheck` script")
@@ -245,20 +267,29 @@ The file layout, script names and formatters follow the shared
 """
 
 
+def format_check_off(text: str) -> set[int]:
+    """The lines where a ci-python job turns the format check off, found by the YAML parser."""
+    def items(node: yaml.Node | None) -> dict:
+        return {k.value: (k, v) for k, v in node.value} if isinstance(node, yaml.MappingNode) else {}
+
+    lines = set()
+    for _, job in items(items(yaml.compose(text)).get("jobs", (None, None))[1]).values():
+        parts = items(job)
+        if "uses" in parts and "/ci-python.yml@" in parts["uses"][1].value:
+            key, value = items(parts.get("with", (None, None))[1]).get("format-check", (None, None))
+            if key and value.value == "false":
+                lines.add(key.start_mark.line)
+    return lines
+
+
 def edit_ci(root: Path, release: str, sha: str) -> None:
     for path in workflows(root):
         text = path.read_text()
         if sha:
             text = re.sub(rf"(platform-ci-workflows/\.github/workflows/(?:{'|'.join(BUMP)})\.yml@)[0-9a-f]{{40}}([\"']?)([ \t]*#[ \t]*v[\d.]+)?",
                           rf"\g<1>{sha}\g<2> # {release}", text)
-        out, uses = [], ""
-        for line in text.splitlines(keepends=True):
-            if re.match(r"\s*(- )?uses:", line):
-                uses = line
-            if "/ci-python.yml@" in uses and re.match(r"\s*format-check:\s*false\b", line):
-                continue
-            out.append(line)
-        path.write_text("".join(out))
+        drop = format_check_off(text)
+        path.write_text("".join(x for i, x in enumerate(text.splitlines(keepends=True)) if i not in drop))
 
 
 def ruff_skip(root: Path, folders: list[Path], skip: list[str]) -> None:
@@ -295,6 +326,7 @@ def apply(root: Path, release: str = "", sha: str = "", skip: list[str] = ()) ->
         mine = [str((root / f).resolve().relative_to(folder.resolve())) for f in sorted(skip)
                 if (root / f).exists() and (root / f).resolve().is_relative_to(folder.resolve())
                 and f.rsplit(".", 1)[-1] in CODE.split(",")]
+        # An existing biome.json is left alone: `biome ci` already checked the format of every file.
         if lint == "biome" and not any(folder.glob("biome.json*")):
             conf = json.loads((HERE / "biome.json").read_text())
             if mine:

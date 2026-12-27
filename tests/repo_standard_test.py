@@ -32,6 +32,9 @@ class Standard(unittest.TestCase):
             f"  j{i}:\n" + USES.format(name) + extra for i, (name, extra) in enumerate(calls))})
 
     def gaps(self):
+        lock = self.root / "package-lock.json"
+        if lock.exists():  # what `npm install` does after apply
+            lock.write_text(json.dumps({"packages": {"": rs.package(self.root)}}))
         subprocess.run(["git", "-C", str(self.root), "add", "-A"], check=True)
         return rs.check(self.root)
 
@@ -80,6 +83,14 @@ class Standard(unittest.TestCase):
         self.assertIn("uvx ruff@0.17.1 format .", guide)
         self.assertIn("Python 3.12", guide)
 
+    def test_an_environment_file_in_git_and_a_stale_lockfile_are_named(self):
+        self.ci(("ci-node", ""), ("security", ""))
+        self.write({"README.md": "x\n", ".env.production": "", ".env.example": "", "package.json": {"devDependencies": {"vitest": "5"}},
+                    "package-lock.json": {"packages": {"": {"devDependencies": {"vitest": "5"}}}}})
+        rs.apply(self.root)
+        subprocess.run(["git", "-C", str(self.root), "add", "-Af"], check=True)
+        self.assertEqual(rs.check(self.root), [".env.production is in Git", "the lockfile is behind package.json"])
+
     def test_what_a_repository_wrote_itself_is_kept(self):
         self.ci(("security", ""))
         self.write({"README.md": "x\n", "AGENTS.md": "mine\n", "CLAUDE.md": "mine too\n", ".gitignore": "/.env*\n"})
@@ -91,10 +102,10 @@ class Standard(unittest.TestCase):
     def test_details_a_review_found(self):
         self.write({".github/workflows/ci.yml": """jobs:
   api:
-    uses: "bookchaowalit/platform-ci-workflows/.github/workflows/ci-python.yml@%s"
     with:
       working-directory: api
       format-check: false
+    uses: "bookchaowalit/platform-ci-workflows/.github/workflows/ci-python.yml@%s"
   other:
     uses: someone/else/.github/workflows/x.yml@v1
     with:
@@ -103,13 +114,17 @@ class Standard(unittest.TestCase):
     uses: bookchaowalit/platform-ci-workflows/.github/workflows/ci-node.yml@%s # v1.1.1
     with:
       node-version-file: .node-version
-  # uses: bookchaowalit/platform-ci-workflows/.github/workflows/security.yml@x
+      format-command: ""
+  security:
+    if: false
+    uses: bookchaowalit/platform-ci-workflows/.github/workflows/security.yml@x
 """ % ("a" * 40, "a" * 40), "ruff.toml": "line-length = 120\n", "api/a.py": "", ".node-version": "24\n", ".prettierignore": "x/\n",
                     "yarn.lock": "", "a.js": "", "package.json": {"scripts": {"test": "x"}, "devDependencies": {"eslint": "9"}},
                     ".gitignore": ".env\n", "README.md": "x\n"})
         self.assertIn(".gitignore lets .env files in", self.gaps())
         rs.apply(self.root, "v9.9.9", SHA, ["api/a.py", "a.js"])
-        self.assertEqual(self.gaps(), ["the shared security scan does not run", "no lockfile"])
+        self.assertEqual(self.gaps(), ["the shared security scan does not run", "no lockfile", "CI skips the format check"])
+        self.assertIn("Node 24:", (self.root / "AGENTS.md").read_text())
         ci = (self.root / ".github/workflows/ci.yml").read_text()
         self.assertIn(f'ci-python.yml@{SHA}" # v9.9.9', ci)
         self.assertEqual(ci.count("format-check: false"), 1)  # the other workflow's own input stays

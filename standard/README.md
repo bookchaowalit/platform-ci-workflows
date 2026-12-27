@@ -20,13 +20,13 @@ rules hold for public and private repositories; client repositories do not follo
 | Script | Does |
 |---|---|
 | `lint` | ESLint where the repository has it (Next.js apps), otherwise Biome |
-| `format`, `format:check` | Prettier next to ESLint, Biome where Biome lints. Line width 100, the rest is the tool's default |
+| `format`, `format:check` | Prettier next to ESLint, Biome where Biome lints. TypeScript and JavaScript, line width 100, the rest is the tool's default. Not CSS: tests read some style sheets as text |
 | `typecheck` | `tsc --noEmit` |
 | `test` | the whole suite, once |
 | `build` | where there is something to build |
 | `check` | all of the above, in the order CI runs them. Run it before every push |
 
-`.nvmrc` names the Node version CI uses. ESLint projects get no `biome.json`: `ci-node` runs `biome ci`
+`.nvmrc` names the Node version CI uses (or CI names its own file with `node-version-file`). ESLint projects get no `biome.json`: `ci-node` runs `biome ci`
 instead of the `lint` script when it finds one.
 
 ## Python
