@@ -140,6 +140,18 @@ def main() -> None:
     for args in run("push", hostile, image):
         assert opt(args, "--ignorefile") == "./.trivyignore.yaml", args
     steps = [s.get("name") for s in yaml.safe_load(IMAGE_WORKFLOW.read_text())["jobs"]["image"]["steps"]]
+    # A link named .trivy-base in the pull request is removed, not followed.
+    for path, job_id in ((WORKFLOW, "trivy-fs"), (IMAGE_WORKFLOW, "image")):
+        names = [s.get("name") for s in yaml.safe_load(path.read_text())["jobs"][job_id]["steps"]]
+        assert names.index("Checkout base ignore files") == names.index("Clear the path for the base ignore files") + 1
+        clear = step(path, job_id, "Clear the path for the base ignore files")["run"]
+        with tempfile.TemporaryDirectory() as tmp:
+            outside, work = pathlib.Path(tmp, "outside"), pathlib.Path(tmp, "work")
+            outside.mkdir(), work.mkdir()
+            (outside / "keep").write_text("x")
+            (work / ".trivy-base").symlink_to(outside)
+            subprocess.run(["bash", "-eo", "pipefail", "-c", clear], cwd=work, check=True)
+            assert (outside / "keep").exists() and not (work / ".trivy-base").is_symlink()
     assert steps.index("Build image") < steps.index("Checkout base ignore files") < steps.index("Scan image"), steps
     print("trivy scan steps: ok")
 

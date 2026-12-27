@@ -124,6 +124,11 @@ jobs:
 
       # After the build, so the folder never enters the build context. A pull request's suppressions
       # come from its base commit: it cannot hide its own findings.
+      - name: Clear the path for the base ignore files
+        if: github.event_name == 'pull_request' || github.event_name == 'pull_request_target'
+        # A pull request could put a link here; the checkout below would follow it out of the workspace.
+        run: rm -rf -- .trivy-base
+
       - name: Checkout base ignore files
         if: github.event_name == 'pull_request' || github.event_name == 'pull_request_target'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
