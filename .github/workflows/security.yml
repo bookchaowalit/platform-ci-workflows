@@ -277,6 +277,11 @@ jobs:
 
       # A pull request's suppressions come from its base commit: a PR cannot hide its own findings
       # by editing .trivyignore(.yaml). Changed ignore files take effect once merged.
+      - name: Clear the path for the base ignore files
+        if: github.event_name == 'pull_request' || github.event_name == 'pull_request_target'
+        # A pull request could put a link here; the checkout below would follow it out of the workspace.
+        run: rm -rf -- .trivy-base
+
       - name: Checkout base ignore files
         if: github.event_name == 'pull_request' || github.event_name == 'pull_request_target'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -322,9 +327,12 @@ jobs:
         run: |
           # Separate step so the download never eats into the scan's --timeout. Retries cover
           # transient registry errors; a fresh restored DB makes this a no-op.
+          # The checkout's trivy.yaml is not read here either: it could name another DB source.
+          config="$RUNNER_TEMP/trivy-config.yaml"
+          echo "# empty: the checkout's trivy.yaml is not used" > "$config"
           ok=""
           for attempt in 1 2 3; do
-            if trivy fs --download-db-only --no-progress --timeout 12m; then ok=1; break; fi
+            if trivy fs --config "$config" --download-db-only --no-progress --timeout 12m; then ok=1; break; fi
             echo "::warning::Trivy DB download attempt $attempt failed"; sleep $((attempt * 15))
           done
           [ -n "$ok" ] || { echo "::error::Trivy DB download failed after 3 attempts"; exit 1; }
