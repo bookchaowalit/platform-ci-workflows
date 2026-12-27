@@ -27,7 +27,7 @@ rules hold for public and private repositories; client repositories do not follo
 | `check` | all of the above, in the order CI runs them. Run it before every push |
 
 `.nvmrc` names the Node version CI uses (or CI names its own file with `node-version-file`). New Biome projects start from [`biome.json`](biome.json): the recommended rules without two that judge style
-(`noNonNullAssertion`, `noAssignInExpressions`). It does not sort imports: their order can matter. ESLint projects get no `biome.json`: `ci-node` runs `biome ci`
+(`noNonNullAssertion`, `noAssignInExpressions`) and one strict TypeScript already covers (`noImplicitAnyLet`). It does not sort imports: their order can matter. ESLint projects get no `biome.json`: `ci-node` runs `biome ci`
 instead of the `lint` script when it finds one.
 
 ## Python

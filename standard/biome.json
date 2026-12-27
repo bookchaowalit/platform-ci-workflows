@@ -13,6 +13,6 @@
   "linter": { "rules": {
       "preset": "recommended",
       "style": { "noNonNullAssertion": "off" },
-      "suspicious": { "noAssignInExpressions": "off" }
+      "suspicious": { "noAssignInExpressions": "off", "noImplicitAnyLet": "off" }
     } }
 }
