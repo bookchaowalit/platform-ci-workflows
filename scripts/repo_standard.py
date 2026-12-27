@@ -42,7 +42,7 @@ def tracked(root: Path) -> list[str]:
 def ignores_env(root: Path) -> bool:
     """Git itself says whether environment files stay out, however the rule is written."""
     names = [".env", ".env.local", ".env.production", "apps/web/.env.local"]
-    out = subprocess.run(["git", "-C", str(root), "check-ignore", "--no-index", *names], capture_output=True, text=True).stdout
+    out = subprocess.run(["git", "-C", str(root), "-c", "core.excludesFile=/dev/null", "check-ignore", "--no-index", *names], capture_output=True, text=True).stdout
     return out.split() == names
 
 
@@ -293,11 +293,14 @@ def format_check_off(text: str) -> set[int]:
     for _, job in items(items(yaml.compose(text)).get("jobs", (None, None))[1]).values():
         parts = items(job)
         if "uses" in parts and "platform-ci-workflows/.github/workflows/ci-python.yml@" in parts["uses"][1].value:
-            key, value = items(parts.get("with", (None, None))[1]).get("format-check", (None, None))
+            block, inputs = parts.get("with", (None, None))
+            key, value = items(inputs).get("format-check", (None, None))
             if key and value.value == "false":
                 if not re.fullmatch(r"\s*format-check:\s*false\s*(#.*)?", text.splitlines()[key.start_mark.line]):
                     raise SystemExit("format-check: false shares its line with other settings; edit it by hand")
                 lines.add(key.start_mark.line)
+                if len(inputs.value) == 1:  # its only input: an empty `with:` is not valid
+                    lines.add(block.start_mark.line)
     return lines
 
 

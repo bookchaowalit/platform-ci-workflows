@@ -100,6 +100,13 @@ class Standard(unittest.TestCase):
         with self.assertRaises(SystemExit):
             rs.apply(self.root)
 
+    def test_the_last_input_takes_its_with_along(self):
+        self.ci(("ci-python", "    with:\n      format-check: false\n"), ("security", ""))
+        self.write({"a.py": "", "README.md": "x\n"})
+        rs.apply(self.root)
+        self.assertNotIn("with:", (self.root / ".github/workflows/ci.yml").read_text())
+        self.assertEqual(self.gaps(), [])
+
     def test_an_unpinned_call_is_named(self):
         self.write({"README.md": "x\n", ".github/workflows/ci.yml":
                     "jobs:\n  s:\n    uses: bookchaowalit/platform-ci-workflows/.github/workflows/security.yml@main\n"})
