@@ -107,6 +107,22 @@ class Standard(unittest.TestCase):
         self.assertNotIn("with:", (self.root / ".github/workflows/ci.yml").read_text())
         self.assertEqual(self.gaps(), [])
 
+    def test_the_guide_shows_the_commands_of_the_repositorys_own_jobs(self):
+        self.write({".github/workflows/ci.yml": """jobs:
+  app:
+    defaults: {run: {working-directory: ./ios}}
+    steps:
+      - run: swift test
+      - run: |
+          echo hello
+          swift build -c release
+          swift test
+      - run: flutter test --token ${{ secrets.X }}
+"""})
+        guide = rs.guide(self.root)
+        self.assertIn("swift test  # in ios/\nswift build -c release  # in ios/\n```", guide)
+        self.assertNotIn("flutter", guide)
+
     def test_an_unpinned_call_is_named(self):
         self.write({"README.md": "x\n", ".github/workflows/ci.yml":
                     "jobs:\n  s:\n    uses: bookchaowalit/platform-ci-workflows/.github/workflows/security.yml@main\n"})

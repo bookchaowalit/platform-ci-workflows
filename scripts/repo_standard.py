@@ -31,6 +31,7 @@ SKIP_HEAD = "# Changed by an open pull request when the formatter came in; remov
 BUMP = ("ci-node", "ci-python", "security", "image-scan")
 ENV_IGNORE = [".env", ".env.*", "!.env.example"]
 CALL = re.compile(r"platform-ci-workflows/\.github/workflows/([\w-]+)\.yml@")
+TOOLS = re.compile(r"(\./gradlew|swift|xcodebuild|flutter|dart|go|cargo|dotnet|terraform|make|task|python3?|uvx?|node|npx|npm|rojo|selene|stylua)\s")
 GENERATED = "<!-- commands: platform-ci-workflows scripts/repo_standard.py -->"
 
 
@@ -255,6 +256,21 @@ def add_scripts(folder: Path, lint: str, pm: str) -> None:
     path.write_text(json.dumps(pkg, indent=indent[1] if indent else 2, ensure_ascii=False) + "\n")
 
 
+def ci_steps(root: Path) -> list[str]:
+    """Build and test commands of the repository's own CI jobs (Swift, Kotlin, Flutter, Go ...), as CI has them."""
+    found = []
+    for path in workflows(root):
+        for job in ((yaml.safe_load(path.read_text()) or {}).get("jobs") or {}).values():
+            home = (((job or {}).get("defaults") or {}).get("run") or {}).get("working-directory", "")
+            for step in (job or {}).get("steps") or []:
+                folder = str(step.get("working-directory", home)).strip("./")
+                for line in str(step.get("run", "")).splitlines():
+                    line = line.strip()
+                    if TOOLS.match(line) and not re.search(r"[$\\|;&<>]|-version$", line):
+                        found.append(line + (f"  # in {folder}/" if folder else ""))
+    return list(dict.fromkeys(found))[:12]
+
+
 def guide(root: Path) -> str:
     """AGENTS.md for a repository that has none."""
     rows = []
@@ -265,7 +281,10 @@ def guide(root: Path) -> str:
                          (("install", "install"), ("dev", "run it locally"), ("format", "format the code"),
                           ("lint", "lint"), ("test", "test"), ("check", "all of the checks, before every push")) if k in e)
         rows.append(f"{name}{where}:\n\n```bash\n{body}\n```\n")
-    ci = "\n".join(rows) or "There is nothing to build: CI (`.github/workflows/`) runs the checks.\n"
+    own = ci_steps(root)
+    if own:
+        rows.append("The repository's own CI jobs run:\n\n```bash\n" + "\n".join(own) + "\n```\n")
+    ci = "\n".join(rows) or "How to build and test is in the README; CI is in `.github/workflows/`.\n"
     return f"""# Agent Instructions
 
 What this repository is and how it is laid out: [README.md](README.md).
