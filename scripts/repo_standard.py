@@ -39,20 +39,29 @@ def tracked(root: Path) -> list[str]:
     return [f for f in out.split("\0") if f]
 
 
+def ignores_env(root: Path) -> bool:
+    """Git itself says whether environment files stay out, however the rule is written."""
+    names = [".env", ".env.local", ".env.production"]
+    out = subprocess.run(["git", "-C", str(root), "check-ignore", "--no-index", *names], capture_output=True, text=True).stdout
+    return out.split() == names
+
+
 def workflows(root: Path) -> list[Path]:
     return sorted(p for p in (root / ".github" / "workflows").glob("*.y*ml"))
 
 
-def jobs(root: Path) -> list[tuple[str, dict]]:
-    """(reusable workflow name, its `with:` inputs) for every call of a shared workflow."""
+def calls(root: Path) -> list[tuple[str, dict]]:
+    """(`uses:`, `with:`) of every job that calls a reusable workflow."""
     found = []
     for path in workflows(root):
         doc = yaml.safe_load(path.read_text()) or {}
-        for job in (doc.get("jobs") or {}).values():
-            m = CALL.search(str((job or {}).get("uses", "")))
-            if m:
-                found.append((m[1], job.get("with") or {}))
+        found += [(str(j["uses"]), j.get("with") or {}) for j in (doc.get("jobs") or {}).values() if j and "uses" in j]
     return found
+
+
+def jobs(root: Path) -> list[tuple[str, dict]]:
+    """(shared workflow name, its `with:` inputs) for every call of a workflow of this repository."""
+    return [(m[1], inputs) for uses, inputs in calls(root) if (m := CALL.search(uses))]
 
 
 def package(folder: Path) -> dict | None:
@@ -101,15 +110,16 @@ def linter(folder: Path, pkg: dict) -> str:
     return "eslint" if "eslint" in deps(pkg) or "lint" in pkg.get("scripts", {}) else ""
 
 
-def ruff_configured(root: Path, folder: Path) -> bool:
+def ruff_config(root: Path, folder: Path) -> Path | None:
+    """The Ruff config a folder is judged by: its own, or the nearest one above it in the repository."""
+    root, folder = root.resolve(), folder.resolve()
     for d in [folder, *folder.parents]:
-        if (d / "ruff.toml").exists() or (d / ".ruff.toml").exists():
-            return True
-        if (d / "pyproject.toml").exists() and "[tool.ruff" in (d / "pyproject.toml").read_text():
-            return True
+        for name in (".ruff.toml", "ruff.toml", "pyproject.toml"):
+            if (d / name).exists() and (name != "pyproject.toml" or "[tool.ruff" in (d / name).read_text()):
+                return d / name
         if d == root:
             break
-    return False
+    return None
 
 
 def commands(root: Path) -> list[dict]:
@@ -151,25 +161,25 @@ def check(root: Path) -> list[str]:
     if ".editorconfig" in files:
         need((root / ".editorconfig").read_text() == (HERE / "editorconfig").read_text(), ".editorconfig differs")
     if ".gitignore" in files:
-        lines = {x.strip().lstrip("/") for x in (root / ".gitignore").read_text().splitlines()}
-        need(lines & {".env", ".env*", "*.env", "**/.env"}, ".gitignore lets .env files in")
+        need(ignores_env(root), ".gitignore lets .env files in")
     need(workflows(root), "no CI workflow")
-    scan = re.compile(r"uses:\s*\S*/\.github/workflows/security\.yml")
-    need(any(scan.search(p.read_text()) for p in workflows(root)), "the shared security scan does not run")
+    need(any("/.github/workflows/security.yml" in uses for uses, _ in calls(root)), "the shared security scan does not run")
     for d, inputs in node_folders(root):
         folder, pkg = root / d, package(root / d)
         scripts, at = pkg.get("scripts", {}), "" if d == "." else f"{d}: "
-        need(any((folder / x).exists() for x in ("package-lock.json", "pnpm-lock.yaml", "yarn.lock")), at + "no lockfile")
+        # ci-node installs with npm or pnpm only; a project CI does not know may use Yarn.
+        accepted = ("package-lock.json", "pnpm-lock.yaml", *(() if inputs else ("yarn.lock",)))
+        need(any((x if d == "." else f"{d}/{x}") in files for x in accepted), at + "no lockfile")
         for s in ("lint", "format", "format:check", "check"):
             need(s in scripts, f"{at}no `{s}` script")
         need("tsconfig.json" not in {p.name for p in folder.iterdir()} or "typecheck" in scripts, at + "no `typecheck` script")
-        need((folder / ".nvmrc").exists(), at + "no .nvmrc")
+        need((folder / ".nvmrc").exists() or "node-version-file" in inputs, at + "no .nvmrc")
         if inputs and (folder / ".nvmrc").exists() and not inputs.get("node-version-file"):
             need((folder / ".nvmrc").read_text().strip() == str(inputs.get("node-version", "22")),
                  at + ".nvmrc and the CI Node version differ")
     for d, inputs in python_folders(root):
         at = "" if d == "." else f"{d}: "
-        need(ruff_configured(root, root / d), at + "no Ruff rules")
+        need(ruff_config(root, root / d), at + "no Ruff rules")
         if inputs.get("lint-command", "auto") == "auto":
             need(inputs.get("format-check", True), at + "CI does not check the Python format")
     return gaps
@@ -189,6 +199,8 @@ def add_scripts(folder: Path, lint: str, pm: str) -> None:
         s.setdefault("format", "biome format --write .")
         s.setdefault("format:check", "biome format .")
     else:
+        if "eslint" in deps(pkg):
+            s.setdefault("lint", "eslint .")
         if "prettier" not in deps(pkg):
             dev["prettier"] = PRETTIER
         s.setdefault("format", f"prettier --write {PRETTIER_GLOB}")
@@ -237,21 +249,33 @@ def edit_ci(root: Path, release: str, sha: str) -> None:
     for path in workflows(root):
         text = path.read_text()
         if sha:
-            text = re.sub(rf"(platform-ci-workflows/\.github/workflows/(?:{'|'.join(BUMP)})\.yml@)[0-9a-f]{{40}}([ \t]*#[ \t]*v[\d.]+)?",
-                          rf"\g<1>{sha} # {release}", text)
-        text = re.sub(r"^[ \t]*format-check:[ \t]*false\b.*\n", "", text, flags=re.M)
-        path.write_text(text)
+            text = re.sub(rf"(platform-ci-workflows/\.github/workflows/(?:{'|'.join(BUMP)})\.yml@)[0-9a-f]{{40}}([\"']?)([ \t]*#[ \t]*v[\d.]+)?",
+                          rf"\g<1>{sha}\g<2> # {release}", text)
+        out, uses = [], ""
+        for line in text.splitlines(keepends=True):
+            if re.match(r"\s*(- )?uses:", line):
+                uses = line
+            if "/ci-python.yml@" in uses and re.match(r"\s*format-check:\s*false\b", line):
+                continue
+            out.append(line)
+        path.write_text("".join(out))
 
 
-def ruff_skip(root: Path, folder: Path, skip: list[str]) -> None:
+def ruff_skip(root: Path, folders: list[Path], skip: list[str]) -> None:
     """Keep files other branches change out of `ruff format` (lint still reads them)."""
-    files = [f for f in skip if f.endswith(".py") and (root / f).exists() and (root / f).resolve().is_relative_to(folder.resolve())]
-    conf = next((p for p in (folder / "ruff.toml", folder / ".ruff.toml", folder / "pyproject.toml") if p.exists()
-                 and (p.name != "pyproject.toml" or "[tool.ruff" in p.read_text())), None)
-    if not files or conf is None:
-        return
+    by_config: dict[Path, list[str]] = {}
+    for f in sorted(skip):
+        path = (root / f).resolve()
+        if f.endswith(".py") and path.exists() and any(path.is_relative_to(d.resolve()) for d in folders):
+            conf = ruff_config(root, path.parent)
+            if conf:
+                by_config.setdefault(conf, []).append(str(path.relative_to(conf.parent)))
+    for conf, rel in by_config.items():
+        exclude(conf, rel)
+
+
+def exclude(conf: Path, rel: list[str]) -> None:
     table = "[tool.ruff.format]" if conf.name == "pyproject.toml" else "[format]"
-    rel = [str((root / f).resolve().relative_to(folder.resolve())) for f in sorted(files)]
     text = conf.read_text()
     if table in text:
         raise SystemExit(f"{conf}: has {table} already; add the exclude list by hand")
@@ -263,7 +287,7 @@ def apply(root: Path, release: str = "", sha: str = "", skip: list[str] = ()) ->
     (root / ".editorconfig").write_text((HERE / "editorconfig").read_text())
     ignore = root / ".gitignore"
     lines = ignore.read_text().splitlines() if ignore.exists() else []
-    if not {x.strip().lstrip("/") for x in lines} & {".env", ".env*", "*.env", "**/.env"}:
+    if not ignores_env(root):
         ignore.write_text("\n".join([*lines, *([""] if lines else []), "# environment files", *ENV_IGNORE]) + "\n")
     for d, inputs in node_folders(root):
         folder, pkg = root / d, package(root / d)
@@ -271,7 +295,7 @@ def apply(root: Path, release: str = "", sha: str = "", skip: list[str] = ()) ->
         mine = [str((root / f).resolve().relative_to(folder.resolve())) for f in sorted(skip)
                 if (root / f).exists() and (root / f).resolve().is_relative_to(folder.resolve())
                 and f.rsplit(".", 1)[-1] in CODE.split(",")]
-        if lint == "biome" and not (folder / "biome.json").exists():
+        if lint == "biome" and not any(folder.glob("biome.json*")):
             conf = json.loads((HERE / "biome.json").read_text())
             if mine:
                 conf["formatter"]["includes"] = ["**", *(f"!{f}" for f in mine)]
@@ -279,17 +303,21 @@ def apply(root: Path, release: str = "", sha: str = "", skip: list[str] = ()) ->
         elif lint == "eslint":
             if not any(folder.glob(".prettierrc*")) and "prettier" not in pkg:
                 (folder / ".prettierrc.json").write_text((HERE / "prettierrc.json").read_text())
-            if not (folder / ".prettierignore").exists():
-                extra = "\n".join(["", SKIP_HEAD, *mine, ""]) if mine else ""
-                (folder / ".prettierignore").write_text((HERE / "prettierignore").read_text() + extra)
+            path = folder / ".prettierignore"
+            text = path.read_text() if path.exists() else (HERE / "prettierignore").read_text()
+            if mine and "format:check" not in pkg.get("scripts", {}):
+                text = "\n".join([text.rstrip("\n"), "", SKIP_HEAD, *mine, ""])
+            path.write_text(text)
         add_scripts(folder, lint, pm)
-        if not (folder / ".nvmrc").exists():
+        if not (folder / ".nvmrc").exists() and "node-version-file" not in inputs:
             (folder / ".nvmrc").write_text(str(inputs.get("node-version", "22")) + "\n")
+    unformatted = []
     for d, inputs in python_folders(root):
-        if not ruff_configured(root, root / d) and "$" not in d:
+        if not ruff_config(root, root / d) and "$" not in d:
             (root / "ruff.toml").write_text((HERE / "ruff.toml").read_text())
         if inputs.get("lint-command", "auto") == "auto" and not inputs.get("format-check", True):
-            ruff_skip(root, root / d, skip)
+            unformatted.append(root / d)
+    ruff_skip(root, unformatted, skip)
     edit_ci(root, release, sha)
     if not (root / "AGENTS.md").exists():
         (root / "AGENTS.md").write_text(guide(root))

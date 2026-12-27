@@ -88,6 +88,36 @@ class Standard(unittest.TestCase):
         self.assertEqual((self.root / "AGENTS.md").read_text(), "mine\n")
         self.assertEqual((self.root / ".gitignore").read_text(), "/.env*\n")
 
+    def test_details_a_review_found(self):
+        self.write({".github/workflows/ci.yml": """jobs:
+  api:
+    uses: "bookchaowalit/platform-ci-workflows/.github/workflows/ci-python.yml@%s"
+    with:
+      working-directory: api
+      format-check: false
+  other:
+    uses: someone/else/.github/workflows/x.yml@v1
+    with:
+      format-check: false
+  web:
+    uses: bookchaowalit/platform-ci-workflows/.github/workflows/ci-node.yml@%s # v1.1.1
+    with:
+      node-version-file: .node-version
+  # uses: bookchaowalit/platform-ci-workflows/.github/workflows/security.yml@x
+""" % ("a" * 40, "a" * 40), "ruff.toml": "line-length = 120\n", "api/a.py": "", ".node-version": "24\n", ".prettierignore": "x/\n",
+                    "yarn.lock": "", "a.js": "", "package.json": {"scripts": {"test": "x"}, "devDependencies": {"eslint": "9"}},
+                    ".gitignore": ".env\n", "README.md": "x\n"})
+        self.assertIn(".gitignore lets .env files in", self.gaps())
+        rs.apply(self.root, "v9.9.9", SHA, ["api/a.py", "a.js"])
+        self.assertEqual(self.gaps(), ["the shared security scan does not run", "no lockfile"])
+        ci = (self.root / ".github/workflows/ci.yml").read_text()
+        self.assertIn(f'ci-python.yml@{SHA}" # v9.9.9', ci)
+        self.assertEqual(ci.count("format-check: false"), 1)  # the other workflow's own input stays
+        self.assertIn('"api/a.py"', (self.root / "ruff.toml").read_text())
+        self.assertIn("\na.js\n", (self.root / ".prettierignore").read_text())
+        self.assertFalse((self.root / ".nvmrc").exists())
+        self.assertEqual(rs.package(self.root)["scripts"]["lint"], "eslint .")
+
 
 if __name__ == "__main__":
     unittest.main()

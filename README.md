@@ -96,7 +96,7 @@ Each step's command input defaults to `auto`, which detects the tool from the fi
 
 - **pnpm**: the version comes from `packageManager` in `package.json`, or the `pnpm-version` input.
 - **Node lint**: `biome ci .` when `biome.json(c)` exists, else the `lint` script, else skipped with a warning.
-- **Node format**: the `format:check` script when there is one (v1.9.0); `biome ci` covers it when Biome does the linting.
+- **Node format**: the `format:check` script when there is one (v1.9.0).
 - **Node typecheck**: the `typecheck` script, else `tsc --noEmit` when `tsconfig.json` exists.
 - **Python install** uses `uv sync --locked --all-extras` when the checkout has `uv.lock`.
   CI stops if the lockfile no longer matches the project metadata. Update it with `uv lock`.
