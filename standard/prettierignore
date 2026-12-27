@@ -1,0 +1,16 @@
+# Code only (the format script names the file types). Not formatted: output and files other tools write.
+.next/
+.expo/
+.open-next/
+.wrangler/
+build/
+coverage/
+dist/
+out/
+public/
+vendor/
+**/design-floor/
+**/generated/
+*.min.*
+next-env.d.ts
+worker-configuration.d.ts

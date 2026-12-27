@@ -1,0 +1,93 @@
+"""scripts/repo_standard.py on made-up repositories. Usage: python tests/repo_standard_test.py (needs PyYAML, git)."""
+
+import json
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "scripts"))
+import repo_standard as rs  # noqa: E402
+
+SHA = "b" * 40
+USES = "    uses: bookchaowalit/platform-ci-workflows/.github/workflows/{}.yml@" + "a" * 40 + " # v1.1.1\n"
+
+
+class Standard(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = pathlib.Path(tmp.name)
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+
+    def write(self, files):
+        for name, text in files.items():
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text if isinstance(text, str) else json.dumps(text, indent=2))
+
+    def ci(self, *calls):
+        self.write({".github/workflows/ci.yml": "name: CI\njobs:\n" + "".join(
+            f"  j{i}:\n" + USES.format(name) + extra for i, (name, extra) in enumerate(calls))})
+
+    def gaps(self):
+        subprocess.run(["git", "-C", str(self.root), "add", "-A"], check=True)
+        return rs.check(self.root)
+
+    def test_eslint_app_reaches_the_standard_and_a_second_run_changes_nothing(self):
+        self.ci(("ci-node", '    with:\n      node-version: "24"\n'), ("security", ""), ("design-floor", ""))
+        self.write({"README.md": "x\n", "package-lock.json": {}, "tsconfig.json": {}, "app/page.tsx": "", "app/a.py": "",
+                    "package.json": {"scripts": {"lint": "eslint", "test": "vitest run", "build": "next build"},
+                                     "devDependencies": {"eslint": "^9"}}})
+        self.assertTrue(self.gaps())
+        rs.apply(self.root, "v9.9.9", SHA, ["app/page.tsx", "app/a.py", "gone.ts"])
+        self.assertEqual(self.gaps(), [])
+        scripts = rs.package(self.root)["scripts"]
+        self.assertEqual(scripts["check"], "npm run format:check && npm run lint && npm run typecheck && npm run test && npm run build")
+        self.assertEqual((self.root / ".nvmrc").read_text(), "24\n")
+        ignore = (self.root / ".prettierignore").read_text()
+        self.assertIn("\napp/page.tsx\n", ignore)
+        self.assertNotIn("gone.ts", ignore)
+        self.assertNotIn("a.py", ignore)
+        ci = (self.root / ".github/workflows/ci.yml").read_text()
+        self.assertEqual(ci.count(SHA + " # v9.9.9"), 2)
+        self.assertIn("design-floor.yml@" + "a" * 40, ci)  # its checker gets stricter: moved on its own
+        before = {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file() and ".git/" not in str(p)}
+        rs.apply(self.root, "v9.9.9", SHA)
+        self.assertEqual(before, {p: p.read_bytes() for p in before})
+
+    def test_a_project_without_a_linter_gets_biome(self):
+        self.ci(("ci-node", ""), ("security", ""))
+        self.write({"README.md": "x\n", "package-lock.json": {}, "src/a.ts": "",
+                    "package.json": {"scripts": {"test": "vitest run"}, "devDependencies": {"vitest": "5"}}})
+        rs.apply(self.root, skip=["src/a.ts"])
+        self.assertEqual(self.gaps(), [])
+        self.assertEqual(json.loads((self.root / "biome.json").read_text())["formatter"]["includes"], ["**", "!src/a.ts"])
+        self.assertFalse((self.root / ".prettierrc.json").exists())
+
+    def test_python_turns_the_format_check_on_and_leaves_open_work_alone(self):
+        self.ci(("ci-python", "    with:\n      format-check: false # follow-up\n      python-version: \"3.12\"\n"), ("security", ""))
+        self.write({"README.md": "x\n", "pyproject.toml": '[project]\nname = "x"\n\n[tool.ruff]\nline-length = 120\n',
+                    "package.json": {"devDependencies": {"railway": "^3"}}, "src/a.py": "", "src/b.py": ""})
+        self.assertIn("CI does not check the Python format", self.gaps())
+        rs.apply(self.root, skip=["src/a.py"])
+        self.assertEqual(self.gaps(), [])
+        self.assertIn('[tool.ruff.format]', (self.root / "pyproject.toml").read_text())
+        self.assertIn('    "src/a.py",\n', (self.root / "pyproject.toml").read_text())
+        self.assertNotIn("scripts", rs.package(self.root))  # Railway config only: not a Node project
+        guide = (self.root / "AGENTS.md").read_text()
+        self.assertIn("uvx ruff@0.17.1 format .", guide)
+        self.assertIn("Python 3.12", guide)
+
+    def test_what_a_repository_wrote_itself_is_kept(self):
+        self.ci(("security", ""))
+        self.write({"README.md": "x\n", "AGENTS.md": "mine\n", "CLAUDE.md": "mine too\n", ".gitignore": "/.env*\n"})
+        rs.apply(self.root)
+        self.assertEqual(self.gaps(), [])
+        self.assertEqual((self.root / "AGENTS.md").read_text(), "mine\n")
+        self.assertEqual((self.root / ".gitignore").read_text(), "/.env*\n")
+
+
+if __name__ == "__main__":
+    unittest.main()

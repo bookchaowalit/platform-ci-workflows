@@ -5,3 +5,8 @@ coverage/
 __pycache__/
 .pytest_cache/
 .venv/
+
+# environment files
+.env
+.env.*
+!.env.example

@@ -1,4 +1,4 @@
-# Reusable Node.js CI: install, lint (Biome or ESLint), typecheck, Vitest/test, optional coverage gate, optional build.
+# Reusable Node.js CI: install, format check, lint (Biome or ESLint), typecheck, Vitest/test, optional coverage gate, optional build.
 #
 # Caller example (public repo):
 #   jobs:
@@ -35,6 +35,10 @@ on:
         default: ""
       lint-command:
         description: Lint command. "auto" runs `biome ci` when biome.json(c) exists, else the `lint` script if present. "" skips.
+        type: string
+        default: auto
+      format-command:
+        description: Format check. "auto" runs the `format:check` script if present, unless `biome ci` already covers it. "" skips.
         type: string
         default: auto
       typecheck-command:
@@ -150,6 +154,22 @@ jobs:
           "${psql[@]}" -c "CREATE DATABASE \"$db\""
           echo "CI_DATABASE=$db" >> "$GITHUB_ENV"
           echo "DATABASE_URL=postgresql://postgres@127.0.0.1:5432/$db" >> "$GITHUB_ENV"
+
+      - name: Format
+        if: inputs.format-command != ''
+        env:
+          CMD: ${{ inputs.format-command }}
+          LINT: ${{ inputs.lint-command }}
+          PM: ${{ steps.pm.outputs.manager }}
+        run: |
+          if [ "$CMD" != auto ]; then eval "$CMD"; exit; fi
+          if [ "$LINT" = auto ] && { [ -f biome.json ] || [ -f biome.jsonc ]; }; then
+            echo "biome ci checks the format in the Lint step."
+          elif node -e 'process.exit(require("./package.json").scripts?.["format:check"] ? 0 : 1)'; then
+            "$PM" run format:check
+          else
+            echo "No format:check script; format check skipped."
+          fi
 
       - name: Lint
         if: inputs.lint-command != ''
