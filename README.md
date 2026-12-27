@@ -253,7 +253,7 @@ off until the owner turns it on. The runner needs `curl` and `jq` (GitHub-hosted
 
 [`standard/README.md`](standard/README.md) says how every repository is laid out: the shared files, script names,
 formatters and CI. [`scripts/repo_standard.py`](scripts/repo_standard.py) checks a checkout against it
-(`check`), brings one there (`apply`) and prints the commands CI runs (`commands`). Tests: `tests/repo_standard_test.py`.
+(`check`), brings one there (`apply`) and prints the commands to work with (`commands`). Tests: `tests/repo_standard_test.py`.
 
 ## Adoption report
 

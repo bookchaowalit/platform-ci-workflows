@@ -4,7 +4,7 @@
   repo_standard.py check <checkout> [--json]      list what is missing; exit 1 when something is
   repo_standard.py apply <checkout> [--release vX.Y.Z --sha <commit>] [--skip FILE ...]
                                                   write the shared files, scripts and CI settings
-  repo_standard.py commands <checkout>            the commands CI runs, per folder, as JSON
+  repo_standard.py commands <checkout>            the commands to work with, per folder, as JSON (AGENTS.md shows them)
 
 `apply` only edits files: it installs nothing, formats nothing and commits nothing. --skip names files that
 open pull requests change; they stay out of the formatter until those are merged.
@@ -147,7 +147,7 @@ def ruff_config(root: Path, folder: Path) -> Path | None:
 
 
 def commands(root: Path) -> list[dict]:
-    """What to run in each folder, taken from the CI inputs so the page and CI cannot tell two stories."""
+    """What a person runs in each folder: the package scripts, and for Python what the CI inputs say."""
     out = []
     for d, inputs in node_folders(root):
         pkg, pm = package(root / d), manager(root / d)
@@ -189,7 +189,7 @@ def check(root: Path) -> list[str]:
     for f in files:
         need(not env_file(f), f"{f} is in Git")
     need(workflows(root), "no CI workflow")
-    need(any("/.github/workflows/security.yml" in uses for uses, _ in calls(root)), "the shared security scan does not run")
+    need(any(re.search(r"(^\.|/platform-ci-workflows)/\.github/workflows/security\.yml", uses) for uses, _ in calls(root)), "the shared security scan does not run")
     for uses, _ in calls(root):
         m = CALL.search(uses)
         if m:
@@ -292,7 +292,7 @@ def format_check_off(text: str) -> set[int]:
     lines = set()
     for _, job in items(items(yaml.compose(text)).get("jobs", (None, None))[1]).values():
         parts = items(job)
-        if "uses" in parts and "/ci-python.yml@" in parts["uses"][1].value:
+        if "uses" in parts and "platform-ci-workflows/.github/workflows/ci-python.yml@" in parts["uses"][1].value:
             key, value = items(parts.get("with", (None, None))[1]).get("format-check", (None, None))
             if key and value.value == "false":
                 if not re.fullmatch(r"\s*format-check:\s*false\s*(#.*)?", text.splitlines()[key.start_mark.line]):
@@ -342,7 +342,8 @@ def apply(root: Path, release: str = "", sha: str = "", skip: list[str] = ()) ->
     for d, inputs in node_folders(root):
         folder, pkg = root / d, package(root / d)
         lint, pm = linter(folder, pkg) or "biome", manager(folder)
-        mine = [str((root / f).resolve().relative_to(folder.resolve())) for f in sorted(skip)
+        # Escaped: a route folder such as `app/[slug]` is a name here, not a pattern.
+        mine = [re.sub(r"([\[\]*?{}])", r"\\\1", str((root / f).resolve().relative_to(folder.resolve()))) for f in sorted(skip)
                 if (root / f).exists() and (root / f).resolve().is_relative_to(folder.resolve())
                 and f.rsplit(".", 1)[-1] in CODE.split(",")]
         # An existing biome.json is left alone: `biome ci` already checked the format of every file.
@@ -357,7 +358,7 @@ def apply(root: Path, release: str = "", sha: str = "", skip: list[str] = ()) ->
             path = folder / ".prettierignore"
             text = path.read_text() if path.exists() else (HERE / "prettierignore").read_text()
             if mine and "format:check" not in pkg.get("scripts", {}):
-                text = "\n".join([text.rstrip("\n"), "", SKIP_HEAD, *mine, ""])
+                text = "\n".join([text.rstrip("\n"), "", SKIP_HEAD, *(f"/{f}" for f in mine), ""])
             path.write_text(text)
         add_scripts(folder, lint, pm)
         if not (folder / ".nvmrc").exists() and "node-version-file" not in inputs:

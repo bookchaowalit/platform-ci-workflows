@@ -42,17 +42,17 @@ class Standard(unittest.TestCase):
 
     def test_eslint_app_reaches_the_standard_and_a_second_run_changes_nothing(self):
         self.ci(("ci-node", '    with:\n      node-version: "24"\n'), ("security", ""), ("design-floor", ""))
-        self.write({"README.md": "x\n", "package-lock.json": {}, "tsconfig.json": {}, "app/page.tsx": "", "app/a.py": "",
+        self.write({"README.md": "x\n", "package-lock.json": {}, "tsconfig.json": {}, "app/page.tsx": "", "app/[id]/a.ts": "", "app/a.py": "",
                     "package.json": {"scripts": {"lint": "eslint", "test": "vitest run", "build": "next build"},
                                      "devDependencies": {"eslint": "^9"}}})
         self.assertTrue(self.gaps())
-        rs.apply(self.root, "v9.9.9", SHA, ["app/page.tsx", "app/a.py", "gone.ts"])
+        rs.apply(self.root, "v9.9.9", SHA, ["app/page.tsx", "app/[id]/a.ts", "app/a.py", "gone.ts"])
         self.assertEqual(self.gaps(), [])
         scripts = rs.package(self.root)["scripts"]
         self.assertEqual(scripts["check"], "npm run format:check && npm run lint && npm run typecheck && npm run test && npm run build")
         self.assertEqual((self.root / ".nvmrc").read_text(), "24\n")
         ignore = (self.root / ".prettierignore").read_text()
-        self.assertIn("\napp/page.tsx\n", ignore)
+        self.assertIn("\n/app/\\[id\\]/a.ts\n/app/page.tsx\n", ignore)
         self.assertNotIn("gone.ts", ignore)
         self.assertNotIn("a.py", ignore)
         ci = (self.root / ".github/workflows/ci.yml").read_text()
@@ -144,7 +144,7 @@ class Standard(unittest.TestCase):
         self.assertIn(f'ci-python.yml@{SHA}" # v9.9.9', ci)
         self.assertEqual(ci.count("format-check: false"), 1)  # the other workflow's own input stays
         self.assertIn('"api/a.py"', (self.root / "ruff.toml").read_text())
-        self.assertIn("\na.js\n", (self.root / ".prettierignore").read_text())
+        self.assertIn("\n/a.js\n", (self.root / ".prettierignore").read_text())
         self.assertFalse((self.root / ".nvmrc").exists())
         self.assertEqual(rs.package(self.root)["scripts"]["lint"], "eslint .")
 
