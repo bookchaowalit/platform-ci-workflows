@@ -14,15 +14,26 @@ import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WORKFLOW = ROOT / ".github" / "workflows" / "security.yml"
+IMAGE_WORKFLOW = ROOT / ".github" / "workflows" / "image-scan.yml"
 
 STUB = """#!/usr/bin/env bash
 printf '%s\\n' "$@" >> "$TRIVY_ARGS_LOG"
 printf -- '--\\n' >> "$TRIVY_ARGS_LOG"
+# A real run leaves these files; the steps read them afterwards.
+mkdir -p "$TRIVY_CACHE_DIR/db"
+echo '{"UpdatedAt":"2026-12-28T00:00:00Z","DownloadedAt":"2026-12-28T00:10:00Z"}' > "$TRIVY_CACHE_DIR/db/metadata.json"
+echo '{}' > "$RUNNER_TEMP/trivy-image.json"
 """
 
 
 def job():
     return yaml.safe_load(WORKFLOW.read_text())["jobs"]["trivy-fs"]
+
+
+def step(path: pathlib.Path, job_id: str, name: str) -> dict:
+    found = next(s for s in yaml.safe_load(path.read_text())["jobs"][job_id]["steps"] if s.get("name") == name)
+    assert "${{" not in found["run"], "expression inside run:"
+    return found
 
 
 def scan_script() -> str:
@@ -32,7 +43,7 @@ def scan_script() -> str:
     return found["run"]
 
 
-def run(event: str, files: dict[str, str]) -> list[list[str]]:
+def run(event: str, files: dict[str, str], script: str | None = None) -> list[list[str]]:
     with tempfile.TemporaryDirectory() as tmp:
         tmp = pathlib.Path(tmp)
         work, temp, bin_dir = tmp / "work", tmp / "runner-temp", tmp / "bin"
@@ -52,9 +63,14 @@ def run(event: str, files: dict[str, str]) -> list[list[str]]:
             "SEVERITY": "HIGH,CRITICAL",
             "SCANNERS": "vuln,misconfig",
             "EVENT": event,
+            "FAIL": "true",
+            "IGNORE_UNFIXED": "true",
+            "RUNNER_OS": "Linux",
+            "GITHUB_OUTPUT": str(temp / "output"),
+            "GITHUB_STEP_SUMMARY": str(temp / "summary"),
             "TRIVY_ARGS_LOG": str(log),
         }
-        subprocess.run(["bash", "-eo", "pipefail", "-c", scan_script()], cwd=work, env=env, check=True,
+        subprocess.run(["bash", "-eo", "pipefail", "-c", script or scan_script()], cwd=work, env=env, check=True,
                        capture_output=True, text=True)
         runs, current = [], []
         for line in log.read_text().splitlines():
@@ -100,13 +116,32 @@ def main() -> None:
         assert opt(args, "--ignorefile") == "./.trivyignore", args
 
     # The base checkout step exists, is PR-only, sparse and credential-free.
-    step = next(s for s in job()["steps"] if s.get("name") == "Checkout base ignore files")
-    assert "pull_request" in step["if"], step
-    assert step["with"]["ref"] == "${{ github.event.pull_request.base.sha }}", step
-    assert step["with"]["path"] == ".trivy-base", step
-    assert step["with"]["persist-credentials"] is False, step
-    assert step["with"]["sparse-checkout-cone-mode"] is False, step
-    print("trivy scan step: ok")
+    base = next(s for s in job()["steps"] if s.get("name") == "Checkout base ignore files")
+    assert "pull_request" in base["if"], base
+    assert base["with"]["ref"] == "${{ github.event.pull_request.base.sha }}", base
+    assert base["with"]["path"] == ".trivy-base", base
+    assert base["with"]["persist-credentials"] is False, base
+    assert base["with"]["sparse-checkout-cone-mode"] is False, base
+
+    # The database download does not read the checkout's trivy.yaml: it could name another source.
+    download = step(WORKFLOW, "trivy-fs", "Download vulnerability DB")["run"]
+    (args,) = run("pull_request", hostile, download)
+    assert "--download-db-only" in args and opt(args, "--config") == "$RUNNER_TEMP/trivy-config.yaml", args
+
+    # The image scan follows the same rules in all of its runs.
+    image = step(IMAGE_WORKFLOW, "image", "Scan image")["run"]
+    runs = run("pull_request", {**hostile, ".trivy-base/.trivyignore.yaml": "x: 1\n"}, image)
+    assert len(runs) == 3, runs
+    for args in runs:
+        assert opt(args, "--config") == "$RUNNER_TEMP/trivy-config.yaml", args
+        assert opt(args, "--ignorefile") == ".trivy-base/.trivyignore.yaml", args
+    for args in run("pull_request", hostile, image):
+        assert opt(args, "--ignorefile") == "$RUNNER_TEMP/trivyignore-none", args
+    for args in run("push", hostile, image):
+        assert opt(args, "--ignorefile") == "./.trivyignore.yaml", args
+    steps = [s.get("name") for s in yaml.safe_load(IMAGE_WORKFLOW.read_text())["jobs"]["image"]["steps"]]
+    assert steps.index("Build image") < steps.index("Checkout base ignore files") < steps.index("Scan image"), steps
+    print("trivy scan steps: ok")
 
 
 if __name__ == "__main__":

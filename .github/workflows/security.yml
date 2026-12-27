@@ -322,9 +322,12 @@ jobs:
         run: |
           # Separate step so the download never eats into the scan's --timeout. Retries cover
           # transient registry errors; a fresh restored DB makes this a no-op.
+          # The checkout's trivy.yaml is not read here either: it could name another DB source.
+          config="$RUNNER_TEMP/trivy-config.yaml"
+          echo "# empty: the checkout's trivy.yaml is not used" > "$config"
           ok=""
           for attempt in 1 2 3; do
-            if trivy fs --download-db-only --no-progress --timeout 12m; then ok=1; break; fi
+            if trivy fs --config "$config" --download-db-only --no-progress --timeout 12m; then ok=1; break; fi
             echo "::warning::Trivy DB download attempt $attempt failed"; sleep $((attempt * 15))
           done
           [ -n "$ok" ] || { echo "::error::Trivy DB download failed after 3 attempts"; exit 1; }
