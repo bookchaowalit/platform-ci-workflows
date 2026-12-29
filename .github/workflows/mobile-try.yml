@@ -52,7 +52,7 @@ jobs:
         run: |
           BUILD=${BUILD:-$(date -u +%y%m%d%H)}
           [[ "$BUILD" =~ ^[1-9][0-9]{0,8}$ ]] || { echo "::error::the build number is 1 to 9 digits" && exit 1; }
-          matrix=$(python3 mobile-try/matrix.py "$APPS" "$PLATFORM")
+          matrix=$(python3 mobile-try/matrix.py "$APPS" "$PLATFORM" "$PURPOSE")
           maui=$(jq -c '[.include[] | select(.kind == "maui" and .platform == "ios")]' <<< "$matrix")
           [ "$PURPOSE" = try ] || maui='[]'
           {

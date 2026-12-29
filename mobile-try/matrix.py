@@ -1,6 +1,6 @@
 """Turns apps.json into the job matrix of mobile-try.yml: one entry per app and system.
 
-Usage: matrix.py [all|id,id...] [all|android|ios]
+Usage: matrix.py [all|id,id...] [all|android|ios] [try|store]
        matrix.py flow <app id> <tabs as JSON>     prints the Maestro flow that opens every tab
 """
 
@@ -12,7 +12,9 @@ from pathlib import Path
 KINDS = {"flutter", "expo", "react-native", "capacitor", "nativescript", "maui", "compose", "swiftui"}
 
 
-def matrix(apps: list[dict], wanted: str = "all", platform: str = "all") -> list[dict]:
+def matrix(apps: list[dict], wanted: str = "all", platform: str = "all", purpose: str = "try") -> list[dict]:
+    # App Store Connect takes builds of the iOS 26 SDK or newer, which macos-15 does not use.
+    mac = "macos-26" if purpose == "store" else "macos-15"
     ids = [app["id"] for app in apps]
     if len(set(ids)) != len(ids):
         raise ValueError("two apps have the same id")
@@ -34,7 +36,7 @@ def matrix(apps: list[dict], wanted: str = "all", platform: str = "all") -> list
                         "repo": app["repo"],
                         "kind": app["kind"],
                         "platform": system,
-                        "runner": "ubuntu-24.04" if system == "android" else app.get("macos", "macos-15"),
+                        "runner": "ubuntu-24.04" if system == "android" else app.get("macos", mac),
                         "flutter": app.get("flutter", ""),
                         "package": app.get("package", ""),
                         "name": app.get("name", ""),
@@ -79,4 +81,4 @@ if __name__ == "__main__":
         print(flow(sys.argv[2], json.loads(sys.argv[3])), end="")
     else:
         listed = json.loads((Path(__file__).parent / "apps.json").read_text(encoding="utf-8"))
-        print(json.dumps({"include": matrix(listed, *sys.argv[1:3])}, ensure_ascii=False))
+        print(json.dumps({"include": matrix(listed, *sys.argv[1:4])}, ensure_ascii=False))

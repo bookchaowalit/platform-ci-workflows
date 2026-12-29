@@ -36,7 +36,7 @@ jobs:
       - name: actionlint (with shellcheck)
         run: '"$RUNNER_TEMP/actionlint" -color'
       - name: shellcheck scripts
-        run: shellcheck scripts/*.sh mobile-try/*.sh
+        run: shellcheck scripts/*.sh mobile-try/*.sh mobile-store/*.sh
 
   python-postgres:
     # Exercises ci-python + postgres on a GitHub-hosted runner (the pilots cover Railway).
