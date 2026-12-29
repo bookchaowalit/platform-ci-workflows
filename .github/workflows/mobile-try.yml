@@ -76,6 +76,8 @@ jobs:
       NAME: ${{ matrix.name }}
       TABS: ${{ matrix.tabs }}
       IOS_ID: ${{ matrix.ios }}
+      IOS_TITLE: ${{ matrix.ios_title }}
+      ICON: ${{ matrix.icon && format('{0}/kit/mobile-try/icons/{1}', github.workspace, matrix.icon) || '' }}
       STORE: ${{ inputs.purpose == 'store' && '1' || '' }}
       BUILD: ${{ needs.list.outputs.build }}
       MAESTRO_VERSION: cli-2.14.0
@@ -126,8 +128,8 @@ jobs:
         run: echo "DEVELOPER_DIR=/Applications/Xcode_27.3.app/Contents/Developer" >> "$GITHUB_ENV"
 
       - name: Build
-        working-directory: app
-        run: ../kit/mobile-try/build.sh
+        working-directory: app/${{ matrix.folder }}
+        run: '"$GITHUB_WORKSPACE/kit/mobile-try/build.sh"'
 
       - name: Pack the iPhone app
         if: matrix.platform == 'ios'
