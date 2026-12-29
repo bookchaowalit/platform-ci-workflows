@@ -191,6 +191,33 @@ class Standard(unittest.TestCase):
                          ["npm run format:check", "make lint", "npm exec --no -- tsc --noEmit", None, "make build"])
         self.assertEqual(python["typecheck"], "uv run --no-sync --with mypy==2.4.0 mypy .")
 
+    def test_a_failed_lockfile_update_leaves_nothing_half_done(self):
+        self.ci(("ci-node", ""), ("security", ""))
+        self.write({"README.md": "x\n", "package.json": {"devDependencies": {"vitest": "5"}},
+                    "package-lock.json": {"packages": {"": {"devDependencies": {"vitest": "5"}}}}})
+        before = (self.root / "package.json").read_text()
+
+        def fail(folder, pm):
+            raise subprocess.CalledProcessError(1, pm)
+
+        rs.update_lockfile = fail
+        with self.assertRaises(subprocess.CalledProcessError):
+            rs.apply(self.root)
+        self.assertEqual((self.root / "package.json").read_text(), before)
+        rs.update_lockfile = self.lock
+        rs.apply(self.root)
+        self.assertNotIn("the lockfile is behind package.json", self.gaps())
+        self.write({"package-lock.json": {}})  # left behind by an earlier run
+        rs.apply(self.root)
+        self.assertNotIn("the lockfile is behind package.json", self.gaps())
+
+    def test_coverage_and_build_follow_ci(self):
+        self.ci(("ci-node", '    with:\n      coverage-threshold: "80"\n'))
+        self.write({"package.json": {"scripts": {"test": "x", "build": "x"}, "devDependencies": {"vitest": "5"}}})
+        node = rs.commands(self.root)[0]
+        self.assertTrue(node["test"].startswith("npm exec --no -- vitest run --coverage.enabled=true"))
+        self.assertNotIn("build", node)
+
     def test_an_unpinned_call_is_named(self):
         self.write({"README.md": "x\n", ".github/workflows/ci.yml":
                     "jobs:\n  s:\n    uses: bookchaowalit/platform-ci-workflows/.github/workflows/security.yml@main\n"})

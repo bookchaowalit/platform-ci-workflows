@@ -214,7 +214,16 @@ def node_steps(folder: Path, inputs: dict, scripts: dict, pm: str) -> dict:
         "test": ("test-command", script("test")),
     }
     steps = {k: fallback if inputs.get(key, "auto") == "auto" else inputs[key] for k, (key, fallback) in auto.items()}
-    return {**steps, "build": inputs.get("build-command") or script("build")}
+    if inputs.get("coverage-threshold") and inputs.get("test-command", "auto") == "auto":
+        # ci-node calls the runner itself for coverage, whatever the `test` script says.
+        found = deps(package(folder) or {})
+        steps["test"] = (
+            f"{exe}vitest run --coverage.enabled=true --coverage.reporter=text "
+            "--coverage.reporter=json-summary --coverage.reportsDirectory=coverage" if "vitest" in found else
+            f"{exe}jest --coverage --coverageReporters=text --coverageReporters=json-summary "
+            "--coverageDirectory=coverage" if "jest" in found else "")
+    # A job without `build-command` builds nothing; a folder CI does not run keeps its own script.
+    return {**steps, "build": inputs.get("build-command", "") if inputs else script("build")}
 
 
 def typecheck(folder: Path) -> str:
@@ -322,6 +331,21 @@ def update_lockfile(folder: Path, pm: str) -> None:
     subprocess.run(command, cwd=folder, check=True)
 
 
+def lock_behind(folder: Path, pkg: dict) -> bool:
+    """The lockfile does not record the dependencies package.json asks for."""
+    npm, pnpm = folder / "package-lock.json", folder / "pnpm-lock.yaml"
+    if pnpm.exists():
+        doc = (list(yaml.safe_load_all(pnpm.read_text())) or [None])[-1] or {}
+        entry = (doc.get("importers") or {}).get(".", doc)
+        locked = {name: v.get("specifier") if isinstance(v, dict) else None
+                  for k in ("dependencies", "devDependencies") for name, v in (entry.get(k) or {}).items()}
+        return locked != deps(pkg)
+    if npm.exists():
+        locked = json.loads(npm.read_text()).get("packages", {}).get("", {})
+        return any(locked.get(k, {}) != pkg.get(k, {}) for k in ("dependencies", "devDependencies"))
+    return False
+
+
 def add_scripts(root: Path, folder: Path, lint: str, pm: str) -> None:
     path = folder / "package.json"
     text = path.read_text()
@@ -352,10 +376,16 @@ def add_scripts(root: Path, folder: Path, lint: str, pm: str) -> None:
     pkg["devDependencies"] = dict(sorted(dev.items()))
     indent = re.search(r"^([ \t]+)\"", text, re.M)
     write(root, path, json.dumps(pkg, indent=indent[1] if indent else 2, ensure_ascii=False) + "\n")
-    if deps(pkg) != before:
-        for lock in ("package-lock.json", "pnpm-lock.yaml"):
-            inside(root, folder / lock)
-        update_lockfile(folder, pm)
+    locks = [inside(root, folder / name) for name in ("package-lock.json", "pnpm-lock.yaml")]
+    if deps(pkg) != before or lock_behind(folder, pkg):
+        saved = {lock: lock.read_bytes() for lock in locks if lock.exists()}
+        try:
+            update_lockfile(folder, pm)
+        except BaseException:  # half done would pass for done on the next run
+            path.write_text(text)
+            for lock, content in saved.items():
+                lock.write_bytes(content)
+            raise
 
 
 def ci_steps(root: Path) -> list[str]:
@@ -482,7 +512,7 @@ def apply(root: Path, release: str = "", sha: str = "", skip: list[str] = ()) ->
                 write(root, folder / ".prettierrc.json",(HERE / "prettierrc.json").read_text())
             path = folder / ".prettierignore"
             text = path.read_text() if path.exists() else (HERE / "prettierignore").read_text()
-            if mine and "format:check" not in pkg.get("scripts", {}):
+            if mine and "format:check" not in pkg.get("scripts", {}) and SKIP_HEAD not in text:
                 text = "\n".join([text.rstrip("\n"), "", SKIP_HEAD, *(f"/{f}" for f in mine), ""])
             write(root, path, text)
         add_scripts(root, folder, lint, pm)
