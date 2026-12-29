@@ -18,6 +18,7 @@ import json
 import os
 import plistlib
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -187,11 +188,15 @@ def check_ios(info: dict, contents: list[str]):
 
 
 def sign_ios(folder: Path, build: str, store: AppStore, work: Path) -> tuple[Path, dict]:
-    from cryptography.hazmat.primitives.serialization import pkcs12
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.serialization import PrivateFormat, pkcs12
 
     run("unzip", "-q", folder / "App.zip", "-d", work / "raw")
     app = next((work / "raw").glob("*.app"))
     plist = app / "Info.plist"
+    # An iPhone app has no links; one in a downloaded file could point outside the work folder.
+    if app.is_symlink() or any(p.is_symlink() for p in app.rglob("*")):
+        raise Stop("the app holds a symbolic link")
     info = plistlib.loads(plist.read_bytes())
     check_ios(info, [str(p.relative_to(app)) + ("/" if p.is_dir() else "") for p in app.rglob("*")])
     bundle = info["CFBundleIdentifier"]
@@ -200,7 +205,7 @@ def sign_ios(folder: Path, build: str, store: AppStore, work: Path) -> tuple[Pat
         plist.write_bytes(plistlib.dumps(info, fmt=plistlib.FMT_BINARY))
 
     p12 = base64.b64decode(need("IOS_DISTRIBUTION_CERTIFICATE_BASE64"))
-    _, certificate, _ = pkcs12.load_key_and_certificates(p12, need("IOS_DISTRIBUTION_CERTIFICATE_PASSWORD").encode())
+    private, certificate, _ = pkcs12.load_key_and_certificates(p12, need("IOS_DISTRIBUTION_CERTIFICATE_PASSWORD").encode())
     signed_profile = store.profile(bundle, certificate.serial_number)
     (app / "embedded.mobileprovision").write_bytes(signed_profile)
     (work / "profile").write_bytes(signed_profile)
@@ -210,8 +215,12 @@ def sign_ios(folder: Path, build: str, store: AppStore, work: Path) -> tuple[Pat
     team = profile["TeamIdentifier"][0]
     (work / "rights.plist").write_bytes(plistlib.dumps(rights(profile, asked, team, bundle)))
 
-    (work / "key.p12").write_bytes(p12)
-    (work / "key.txt").write_text(need("IOS_DISTRIBUTION_CERTIFICATE_PASSWORD"))
+    # rcodesign reads only the older encryption of these files: the same key again, for the minute it signs.
+    once = secrets.token_hex(24)
+    older = PrivateFormat.PKCS12.encryption_builder().hmac_hash(hashes.SHA1())
+    older = older.key_cert_algorithm(pkcs12.PBES.PBESv1SHA1And3KeyTripleDESCBC).build(once.encode())
+    (work / "key.p12").write_bytes(pkcs12.serialize_key_and_certificates(b"key", private, certificate, None, older))
+    (work / "key.txt").write_text(once)
     try:
         run(tool("rcodesign"), "sign", "--p12-file", work / "key.p12", "--p12-password-file", work / "key.txt",
             "--entitlements-xml-file", work / "rights.plist", app)
@@ -265,7 +274,10 @@ def upload_ios(ipa: Path, info: dict, store: AppStore):
         time.sleep(15)
     else:
         raise Stop("Apple is still working on it after 30 minutes: look with `status`")
-    print("Apple took the build; it shows in TestFlight for the internal testers")
+    groups = [g["attributes"] for g in store.get("betaGroups", **{"filter[app]": app["id"], "limit": 200})["data"]]
+    names = [g["name"] for g in groups if g["isInternalGroup"] and g.get("hasAccessToAllBuilds")]
+    print("Apple took the build.", f"TestFlight gives it to: {', '.join(names)}" if names else
+          "No internal group gets new builds by itself: add it to a group in App Store Connect, TestFlight")
 
 
 # --- Google ----------------------------------------------------------------------------------------------------------
@@ -300,12 +312,19 @@ class Play:
     def upload(self, package, bundle: Path) -> str:
         for status in ("completed", "draft"):
             edit = self.edits(package, "POST", data={})["id"]
+            # A commit also sends whatever else waits in Play Console: only for an app that is on no other track.
+            others = [t["track"] for t in self.edits(package, "GET", f"/{edit}/tracks").get("tracks", []) if t["track"] != "internal" and t.get("releases")]
+            if others:
+                raise Stop(
+                    f"{package} is also on {', '.join(others)}, and Google sends all waiting changes at once: "
+                    "upload app-signed.aab in Play Console instead"
+                )
             sent = http(f"{PLAY}upload/androidpublisher/v3/applications/{package}/edits/{edit}/bundles?uploadType=media",
                         self.token, "POST", bundle.read_bytes(), {"Content-Type": "application/octet-stream"}, 900)
             release = {"versionCodes": [str(sent["versionCode"])], "status": status}
             self.edits(package, "PUT", f"/{edit}/tracks/internal", {"track": "internal", "releases": [release]})
             try:
-                self.edits(package, "POST", f"/{edit}:commit")
+                self.edits(package, "POST", f"/{edit}:commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW")
                 return status
             except Stop as error:
                 # Until the app's first set-up in Play Console is finished, Google takes drafts only.
@@ -377,6 +396,7 @@ def tool(name: str) -> str:
 
 
 def status(packages):
+    # Not while an upload to the same Google Play app runs: Google allows one open edit for each account.
     store = AppStore()
     print("App Store Connect")
     for app in store.get("apps", limit=200)["data"]:

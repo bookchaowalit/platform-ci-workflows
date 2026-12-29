@@ -1,8 +1,8 @@
 [
-  {"id": "invoice-generator", "repo": "bookchaowalit-mobile/commerce-invoice-generator-mobile", "kind": "flutter", "flutter": "3.47.5", "platforms": ["android", "ios"], "tabs": ["Invoice", "About"]},
+  {"id": "invoice-generator", "repo": "bookchaowalit-mobile/commerce-invoice-generator-mobile", "kind": "flutter", "flutter": "3.47.5", "ios": "com.bookchaowalit.invoicegenerator", "platforms": ["android", "ios"], "tabs": ["Invoice", "About"]},
   {"id": "guestbook", "repo": "bookchaowalit-mobile/community-guestbook-mobile", "kind": "flutter", "flutter": "3.47.5", "platforms": ["android", "ios"], "tabs": ["Guestbook", "About"]},
-  {"id": "goal-tracker", "repo": "bookchaowalit-mobile/productivity-goal-tracker-mobile", "kind": "flutter", "flutter": "3.44.9", "platforms": ["android", "ios"], "tabs": ["Goals", "Progress", "Settings"]},
-  {"id": "habit-tracker", "repo": "bookchaowalit-mobile/productivity-habit-tracker-mobile", "kind": "flutter", "flutter": "3.44.9", "platforms": ["android", "ios"], "tabs": ["Today", "All habits", "Stats"]},
+  {"id": "goal-tracker", "repo": "bookchaowalit-mobile/productivity-goal-tracker-mobile", "kind": "flutter", "flutter": "3.44.9", "ios": "com.bookchaowalit.goaltracker", "platforms": ["android", "ios"], "tabs": ["Goals", "Progress", "Settings"]},
+  {"id": "habit-tracker", "repo": "bookchaowalit-mobile/productivity-habit-tracker-mobile", "kind": "flutter", "flutter": "3.44.9", "ios": "com.bookchaowalit.habittracker", "platforms": ["android", "ios"], "tabs": ["Today", "All habits", "Stats"]},
   {"id": "portfolio", "repo": "bookchaowalit-website/portfolio-site-mobile", "kind": "flutter", "flutter": "3.44.9", "platforms": ["android", "ios"], "tabs": ["Home", "Projects", "Skills", "Contact", "Settings"]},
   {"id": "art-gallery", "repo": "bookchaowalit-mobile/ai-art-gallery-mobile", "kind": "expo", "platforms": ["android", "ios"], "tabs": ["Gallery", "Profile"]},
   {"id": "book-everything", "repo": "bookchaowalit-mobile/content-bookreviews-mobile", "kind": "expo", "platforms": ["android", "ios"], "tabs": ["Library", "Stats", "Profile"]},

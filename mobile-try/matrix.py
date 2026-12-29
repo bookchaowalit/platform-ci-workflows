@@ -40,6 +40,7 @@ def matrix(apps: list[dict], wanted: str = "all", platform: str = "all", purpose
                         "flutter": app.get("flutter", ""),
                         "package": app.get("package", ""),
                         "name": app.get("name", ""),
+                        "ios": app.get("ios", ""),
                         "tabs": json.dumps(app["tabs"], ensure_ascii=False),
                     }
                 )

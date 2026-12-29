@@ -75,6 +75,7 @@ jobs:
       PACKAGE: ${{ matrix.package }}
       NAME: ${{ matrix.name }}
       TABS: ${{ matrix.tabs }}
+      IOS_ID: ${{ matrix.ios }}
       STORE: ${{ inputs.purpose == 'store' && '1' || '' }}
       BUILD: ${{ needs.list.outputs.build }}
       MAESTRO_VERSION: cli-2.14.0

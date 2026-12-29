@@ -282,6 +282,9 @@ if [ -n "$STORE" ]; then
   rights=$(find . -name '*.entitlements' -not -path '*/Pods/*' -not -path '*/node_modules/*' -not -path '*/build*' -not -path '*/macos/*' \
     -not -name '*Debug*' | head -1)
   [ -z "$rights" ] || cp "$rights" "$OUT/App.entitlements"
+  /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD" "$OUT/App.app/Info.plist"
+  # A generated iPhone project makes up its own name; apps.json has the one that is registered at Apple.
+  [ -z "${IOS_ID:-}" ] || /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $IOS_ID" "$OUT/App.app/Info.plist"
 fi
 if [ "$PLATFORM" = android ]; then
   tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)

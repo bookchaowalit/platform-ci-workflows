@@ -88,12 +88,13 @@ class PlayTest(unittest.TestCase):
         play = kit.Play.__new__(kit.Play)
         play.token = "t"
         play.calls = []
+        play.tracks_now = [{"track": "internal", "releases": [{"status": "completed"}]}, {"track": "production"}]
 
         def edits(package, method, path="", data=None):
             play.calls.append((method, path, data))
-            if path.endswith(":commit") and (error := answers.pop(0)):
+            if ":commit" in path and (error := answers.pop(0)):
                 raise kit.Stop(error)
-            return {"id": "e"}
+            return {"id": "e", "tracks": play.tracks_now}
 
         play.edits = edits
         return play
@@ -107,6 +108,13 @@ class PlayTest(unittest.TestCase):
         play, status = self.send([None])
         self.assertEqual(status, "completed")
         self.assertEqual([p for m, p, _ in play.calls if m == "PUT"], ["/e/tracks/internal"])
+
+    def test_an_app_that_is_also_elsewhere_is_left_alone(self):
+        play = self.play([None])
+        play.tracks_now = [{"track": "production", "releases": [{"status": "completed"}]}]
+        with mock.patch.object(kit, "http") as sent, self.assertRaisesRegex(kit.Stop, "also on production"):
+            play.upload("a.b", Path(__file__))
+        sent.assert_not_called()
 
     def test_an_app_that_is_not_set_up_gets_a_draft(self):
         _, status = self.send(["Only releases with status draft may be created on draft app.", None])
