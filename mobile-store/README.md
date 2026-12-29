@@ -14,7 +14,7 @@ The work is split so that the keys stay in one place:
 gh workflow run mobile-try.yml -R bookchaowalit/platform-ci-workflows -f apps=portfolio -f platform=ios -f purpose=store
 gh run download <run> -R bookchaowalit/platform-ci-workflows -n portfolio-ios-store -D out/portfolio-ios
 
-# 2. sign and look; add --upload to send it to the internal testers
+# 2. sign and look; add --upload to send it to the internal testers (Android also asks for --nothing-waiting)
 secret run --from /apple -- mobile-store/release.py ios out/portfolio-ios
 secret run --from /google-play -- mobile-store/release.py android out/portfolio-android
 
@@ -40,6 +40,8 @@ The stores' APIs cannot make an app. A name is final once a build is uploaded.
 
 - iPhone: a device build, the iOS 26 SDK or newer, an icon, no extensions (they need their own profile: not supported
   yet), and that every right the project asks for is on at Apple. The App Store profile is made when it is missing.
+- Google sends every change that waits in Play Console together with an upload. An app on any other track is refused,
+  and `--nothing-waiting` says that you looked at Publishing overview, because the API does not show what waits.
 - Not while an upload runs: `status` for the same Google Play app, because Google allows one open edit.
 - Android: not a debug build, Android API 36 or newer, and that the bundle carries our upload key.
 

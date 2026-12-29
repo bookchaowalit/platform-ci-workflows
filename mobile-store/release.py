@@ -139,11 +139,12 @@ class AppStore:
         if not certificates:
             raise Stop("the saved distribution certificate is no longer in the Apple account")
         name = f"mobile-store {bundle} {certificates[0]}"
-        for profile in self.get("profiles", **{"filter[name]": name, "limit": 200})["data"]:
-            if profile["attributes"]["name"] == name and profile["attributes"]["profileState"] == "ACTIVE":
+        for profile in self.get("profiles", **{"filter[profileType]": "IOS_APP_STORE", "limit": 200})["data"]:
+            if profile["attributes"]["name"].startswith(name) and profile["attributes"]["profileState"] == "ACTIVE":
                 return base64.b64decode(profile["attributes"]["profileContent"])
         made = self.send(
-            "POST", "profiles", "profiles", {"name": name, "profileType": "IOS_APP_STORE"},
+            # A profile that stopped being valid keeps its name, so each new one gets its own.
+            "POST", "profiles", "profiles", {"name": f"{name} {int(time.time())}", "profileType": "IOS_APP_STORE"},
             {"bundleId": ("bundleIds", rows[0]["id"]), "certificates": [("certificates", certificates[0])]},
         )
         print(f"made a profile for {bundle}")
@@ -178,8 +179,11 @@ def rights(profile: dict, wanted: dict, team: str, bundle: str) -> dict:
             continue
         if name not in allowed:
             raise Stop(f"the app asks for {name}, which is off for {bundle} at Apple: turn that capability on first")
-        # Development or production is Apple's answer, not the project's.
-        result[name] = allowed[name] if name == "aps-environment" else fill(value)
+        # Development or production is the store's answer, not the project's.
+        if name == "com.apple.developer.icloud-container-environment":
+            result[name] = "Production"
+        else:
+            result[name] = allowed[name] if name == "aps-environment" else fill(value)
     return result
 
 
@@ -432,7 +436,10 @@ def main(arguments):
         send = commands.add_parser(system, help="sign, and with --upload send to the internal testers")
         send.add_argument("folder", type=Path)
         send.add_argument("--upload", action="store_true")
-        if system == "ios":
+        if system == "android":
+            send.add_argument("--nothing-waiting", action="store_true",
+                              help="you looked: Play Console, Publishing overview, has no changes waiting for this app")
+        else:
             send.add_argument("--build", default="", help="build number, when the build did not set it")
     asked = parser.parse_args(arguments)
     os.umask(0o077)
@@ -449,6 +456,11 @@ def main(arguments):
             if asked.upload:
                 upload_ios(ipa, info, store)
         else:
+            if asked.upload and not asked.nothing_waiting:
+                raise Stop(
+                    "Google sends every change that waits in Play Console together with an upload, also one for the public, "
+                    "and its API does not show them. Look at Publishing overview first, then add --nothing-waiting"
+                )
             bundle, facts = sign_android(folder, Path(work))
             if asked.upload:
                 print("on the internal test track, release status:", Play().upload(facts["package"], bundle))

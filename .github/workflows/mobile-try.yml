@@ -28,7 +28,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: mobile-try-${{ github.ref }}-${{ inputs.apps }}-${{ inputs.platform }}-${{ inputs.purpose }}
+  group: mobile-try-${{ github.ref }}-${{ inputs.apps }}-${{ inputs.platform }}-${{ inputs.purpose }}-${{ inputs.build }}
   cancel-in-progress: true
 
 jobs:

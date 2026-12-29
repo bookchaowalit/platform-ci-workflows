@@ -39,6 +39,11 @@ class RightsTest(unittest.TestCase):
         allowed = {"Entitlements": {**PROFILE["Entitlements"], "keychain-access-groups": ["TEAM.*"]}}
         self.assertEqual(kit.rights(allowed, wanted, "TEAM", "a.b")["keychain-access-groups"], ["TEAM.a.b"])
 
+    def test_icloud_is_the_real_one_in_a_store_build(self):
+        name = "com.apple.developer.icloud-container-environment"
+        allowed = {"Entitlements": {**PROFILE["Entitlements"], name: ["Production"]}}
+        self.assertEqual(kit.rights(allowed, {name: "Development"}, "TEAM", "a.b")[name], "Production")
+
     def test_an_older_app_keeps_its_own_prefix(self):
         old = {"Entitlements": {"application-identifier": "OLD.a.b"}}
         found = kit.rights(old, {}, "TEAM", "a.b")
@@ -94,6 +99,11 @@ class MessageTest(unittest.TestCase):
 
 
 class PlayTest(unittest.TestCase):
+    def test_an_upload_needs_a_look_at_play_console(self):
+        with mock.patch.object(kit, "sign_android") as sign, self.assertRaisesRegex(kit.Stop, "Publishing overview"):
+            kit.main(["android", ".", "--upload"])
+        sign.assert_not_called()
+
     def play(self, answers):
         play = kit.Play.__new__(kit.Play)
         play.token = "t"
