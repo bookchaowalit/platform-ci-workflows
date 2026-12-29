@@ -105,7 +105,7 @@ def matrix_runs(job: dict) -> list[dict]:
     def fill(value: object, run: dict) -> object:
         return re.sub(r"\$\{\{\s*matrix\.([\w-]+)\s*\}\}", lambda m: str(run.get(m[1], m[0])), value) if isinstance(value, str) else value
 
-    return [{k: fill(v, r) for k, v in inputs.items()} for r in runs or [{}]]
+    return [{k: fill(v, r) for k, v in inputs.items()} for r in (runs if matrix else [{}])]
 
 
 def calls(root: Path) -> list[tuple[str, dict]]:
@@ -230,10 +230,17 @@ def typecheck(folder: Path) -> str:
     """The type checker ci-python picks on its own."""
     config = folder / "pyproject.toml"
     text = config.read_text() if config.exists() else ""
+    asked = text + "".join(p.read_text() for p in folder.glob("requirements*.txt"))
+
+    def run(tool: str, fallback: str, args: str = "") -> str:
+        # As CI: the project's own checker where it installs one, the fallback version otherwise.
+        own = re.search(rf"(^|[\"'])\s*{tool}\s*([\[=<>~!;\"']|$)", asked, re.M)
+        return f"uv run --no-sync {'' if own else f'--with {tool}=={fallback} '}{tool}{args}"
+
     if re.search(r"^\[tool\.mypy\]", text, re.M) or (folder / "mypy.ini").exists() or (folder / ".mypy.ini").exists():
-        return f"uv run --no-sync --with mypy=={MYPY} mypy ."
+        return run("mypy", MYPY, " .")
     if re.search(r"^\[tool\.pyright\]", text, re.M) or (folder / "pyrightconfig.json").exists():
-        return f"uv run --no-sync --with pyright=={PYRIGHT} pyright"
+        return run("pyright", PYRIGHT)
     return ""
 
 
@@ -268,7 +275,11 @@ def commands(root: Path) -> list[dict]:
         test = inputs.get("test-command", "auto")
         entry["test"] = "uv run --no-sync python -m pytest -q" if test == "auto" else test
         out.append(entry)
-    return [{k: str(v).strip() for k, v in e.items() if str(v).strip()} for e in out]
+    def shown(command: str) -> str:
+        """A shell cannot expand a GitHub expression: such a command is for reading only."""
+        return "\n".join(f"# CI only: {line}" for line in command.splitlines()) if "${{" in command else command
+
+    return [{k: shown(str(v).strip()) for k, v in e.items() if str(v).strip()} for e in out]
 
 
 def check(root: Path) -> list[str]:
@@ -320,8 +331,10 @@ def check(root: Path) -> list[str]:
 
 def update_lockfile(folder: Path, pm: str) -> None:
     """CI installs exactly what is locked, so the lockfile has to follow package.json."""
-    lock, command = {"npm": ("package-lock.json", ["npm", "install", "--package-lock-only", "--ignore-scripts"]),
-                     "pnpm": ("pnpm-lock.yaml", ["pnpm", "install", "--lockfile-only", "--ignore-scripts", "--ignore-pnpmfile"]),
+    # Neither may pick a workspace root further up, outside the checkout: the lockfile here is the one to write.
+    alone = [] if (folder / "pnpm-workspace.yaml").exists() else ["--ignore-workspace"]
+    lock, command = {"npm": ("package-lock.json", ["npm", "install", "--prefix", ".", "--package-lock-only", "--ignore-scripts"]),
+                     "pnpm": ("pnpm-lock.yaml", ["pnpm", "install", "--lockfile-only", "--ignore-scripts", "--ignore-pnpmfile", *alone]),
                      "yarn": ("yarn.lock", [])}[pm]
     if not (folder / lock).exists():
         return  # `check` names a missing lockfile
@@ -334,15 +347,15 @@ def update_lockfile(folder: Path, pm: str) -> None:
 def lock_behind(folder: Path, pkg: dict) -> bool:
     """The lockfile does not record the dependencies package.json asks for."""
     npm, pnpm = folder / "package-lock.json", folder / "pnpm-lock.yaml"
+    groups = ("dependencies", "devDependencies", "optionalDependencies")
     if pnpm.exists():
         doc = (list(yaml.safe_load_all(pnpm.read_text())) or [None])[-1] or {}
         entry = (doc.get("importers") or {}).get(".", doc)
-        locked = {name: v.get("specifier") if isinstance(v, dict) else None
-                  for k in ("dependencies", "devDependencies") for name, v in (entry.get(k) or {}).items()}
-        return locked != deps(pkg)
+        return any({name: v.get("specifier") if isinstance(v, dict) else None
+                    for name, v in (entry.get(k) or {}).items()} != pkg.get(k, {}) for k in groups)
     if npm.exists():
         locked = json.loads(npm.read_text()).get("packages", {}).get("", {})
-        return any(locked.get(k, {}) != pkg.get(k, {}) for k in ("dependencies", "devDependencies"))
+        return any(locked.get(k, {}) != pkg.get(k, {}) for k in groups)
     return False
 
 
@@ -375,17 +388,20 @@ def add_scripts(root: Path, folder: Path, lint: str, pm: str) -> None:
         s["check"] = f"{run}format:check && {s['check']}"
     pkg["devDependencies"] = dict(sorted(dev.items()))
     indent = re.search(r"^([ \t]+)\"", text, re.M)
-    write(root, path, json.dumps(pkg, indent=indent[1] if indent else 2, ensure_ascii=False) + "\n")
+    # Read and judge the lockfiles first: one that cannot be read must not leave a changed manifest behind.
     locks = [inside(root, folder / name) for name in ("package-lock.json", "pnpm-lock.yaml")]
-    if deps(pkg) != before or lock_behind(folder, pkg):
-        saved = {lock: lock.read_bytes() for lock in locks if lock.exists()}
-        try:
-            update_lockfile(folder, pm)
-        except BaseException:  # half done would pass for done on the next run
-            path.write_text(text)
-            for lock, content in saved.items():
-                lock.write_bytes(content)
-            raise
+    saved = {lock: lock.read_bytes() for lock in locks if lock.exists()}
+    stale = lock_behind(folder, pkg) or deps(pkg) != before
+    write(root, path, json.dumps(pkg, indent=indent[1] if indent else 2, ensure_ascii=False) + "\n")
+    if not stale:
+        return
+    try:
+        update_lockfile(folder, pm)
+    except BaseException:  # half done would pass for done on the next run
+        path.write_text(text)
+        for lock, content in saved.items():
+            lock.write_bytes(content)
+        raise
 
 
 def ci_steps(root: Path) -> list[str]:
@@ -512,8 +528,9 @@ def apply(root: Path, release: str = "", sha: str = "", skip: list[str] = ()) ->
                 write(root, folder / ".prettierrc.json",(HERE / "prettierrc.json").read_text())
             path = folder / ".prettierignore"
             text = path.read_text() if path.exists() else (HERE / "prettierignore").read_text()
-            if mine and "format:check" not in pkg.get("scripts", {}) and SKIP_HEAD not in text:
-                text = "\n".join([text.rstrip("\n"), "", SKIP_HEAD, *(f"/{f}" for f in mine), ""])
+            if mine and "format:check" not in pkg.get("scripts", {}):
+                text = re.sub(rf"\n*{re.escape(SKIP_HEAD)}\n(?:/.*(?:\n|$))*", "\n", text)  # an earlier try's list
+                text ="\n".join([text.rstrip("\n"), "", SKIP_HEAD, *(f"/{f}" for f in mine), ""])
             write(root, path, text)
         add_scripts(root, folder, lint, pm)
         if not (folder / ".nvmrc").exists() and "node-version-file" not in inputs:

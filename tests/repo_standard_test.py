@@ -211,6 +211,35 @@ class Standard(unittest.TestCase):
         rs.apply(self.root)
         self.assertNotIn("the lockfile is behind package.json", self.gaps())
 
+    def test_a_retry_takes_the_newest_skip_list(self):
+        self.write({"README.md": "x\n", "a.js": "", "b.js": "", "package-lock.json": {},
+                    "package.json": {"devDependencies": {"eslint": "9"}}})
+
+        def fail(folder, pm):
+            raise subprocess.CalledProcessError(1, pm)
+
+        rs.update_lockfile = fail
+        with self.assertRaises(subprocess.CalledProcessError):
+            rs.apply(self.root, skip=["a.js"])
+        rs.update_lockfile = self.lock
+        rs.apply(self.root, skip=["b.js"])
+        ignore = (self.root / ".prettierignore").read_text()
+        self.assertEqual(ignore.count(rs.SKIP_HEAD), 1)
+        self.assertIn("\n/b.js\n", ignore)
+        self.assertNotIn("/a.js", ignore)
+
+    def test_the_lockfile_is_judged_group_by_group(self):
+        self.write({"pnpm-lock.yaml": "importers:\n  .:\n    devDependencies:\n      a: {specifier: '1', version: '1'}\n"})
+        self.assertFalse(rs.lock_behind(self.root, {"devDependencies": {"a": "1"}}))
+        self.assertTrue(rs.lock_behind(self.root, {"dependencies": {"a": "1"}}))
+        self.assertTrue(rs.lock_behind(self.root, {"devDependencies": {"a": "1"}, "optionalDependencies": {"b": "1"}}))
+
+    def test_a_matrix_with_nothing_left_runs_nothing_and_expressions_are_not_commands(self):
+        self.assertEqual(rs.matrix_runs({"strategy": {"matrix": {"d": ["a"], "exclude": [{"d": "a"}]}}}), [])
+        self.ci(("ci-node", "    with:\n      build-command: make ${{ vars.MODE }}\n"))
+        self.write({"package.json": {"scripts": {"test": "x"}}})
+        self.assertEqual(rs.commands(self.root)[0]["build"], "# CI only: make ${{ vars.MODE }}")
+
     def test_coverage_and_build_follow_ci(self):
         self.ci(("ci-node", '    with:\n      coverage-threshold: "80"\n'))
         self.write({"package.json": {"scripts": {"test": "x", "build": "x"}, "devDependencies": {"vitest": "5"}}})
