@@ -62,6 +62,7 @@ gradle_release() {
 case "$KIND-$PLATFORM" in
   flutter-android)
     make_key
+    [ -d android ] || flutter create --platforms android --org com.bookchaowalit .
     printf 'storeFile=%s\nstorePassword=android\nkeyPassword=android\nkeyAlias=test\n' "$KEYSTORE" > android/key.properties
     flutter pub get --enforce-lockfile
     twice flutter build apk --release --target-platform android-arm64,android-x64
@@ -98,11 +99,13 @@ case "$KIND-$PLATFORM" in
         ;;
       *) cli=15.1.3 ;;
     esac
-    # The repository keeps no android/ or ios/ folder: take them from the template of the same version.
-    fresh=$(mktemp -d)
-    npx --yes "@react-native-community/cli@$cli" init "$name" --version "$version" --package-name "$PACKAGE" \
-      --directory "$fresh/app" --skip-install --skip-git-init
-    cp -R "$fresh/app/$PLATFORM" .
+    # A repository without an android/ or ios/ folder gets it from the template of the same version.
+    if [ ! -d "$PLATFORM" ]; then
+      fresh=$(mktemp -d)
+      npx --yes "@react-native-community/cli@$cli" init "$name" --version "$version" --package-name "$PACKAGE" \
+        --directory "$fresh/app" --skip-install --skip-git-init
+      cp -R "$fresh/app/$PLATFORM" .
+    fi
     fonts=node_modules/react-native-vector-icons
     if [ "$PLATFORM" = android ]; then
       if [ -d "$fonts" ]; then

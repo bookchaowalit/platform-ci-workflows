@@ -26,7 +26,16 @@ else
   xcrun simctl install "$DEVICE" "$OUT/App.app"
 fi
 python3 "$here/matrix.py" flow "$app_id" "$TABS" > "$OUT/flow.yaml"
-"${MAESTRO:-maestro}" --device "$DEVICE" test --test-output-dir "$screens" "$OUT/flow.yaml"
+open_app() { "${MAESTRO:-maestro}" --device "$DEVICE" test --test-output-dir "$screens" "$OUT/flow.yaml"; }
+if ! open_app; then
+  # A cloud emulator can drop its connection for a moment. Only then try once more: a failure of the app stays one.
+  grep -rqs --include=maestro.log 'device offline' "$screens" || exit 1
+  echo "The emulator lost its connection, trying again"
+  rm -rf "${screens:?}"/*
+  adb -s "$DEVICE" wait-for-device
+  sleep 10
+  open_app
+fi
 
 # The last tab can crash after its tap was accepted: the app must still be running.
 sleep 3
