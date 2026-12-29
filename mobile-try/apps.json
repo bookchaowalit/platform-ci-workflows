@@ -1,0 +1,16 @@
+[
+  {"id": "invoice-generator", "repo": "bookchaowalit-mobile/commerce-invoice-generator-mobile", "kind": "flutter", "flutter": "3.47.5", "platforms": ["android", "ios"], "tabs": ["Invoice", "About"]},
+  {"id": "guestbook", "repo": "bookchaowalit-mobile/community-guestbook-mobile", "kind": "flutter", "flutter": "3.47.5", "platforms": ["android", "ios"], "tabs": ["Guestbook", "About"]},
+  {"id": "goal-tracker", "repo": "bookchaowalit-mobile/productivity-goal-tracker-mobile", "kind": "flutter", "flutter": "3.44.9", "platforms": ["android", "ios"], "tabs": ["Goals", "Progress", "Settings"]},
+  {"id": "habit-tracker", "repo": "bookchaowalit-mobile/productivity-habit-tracker-mobile", "kind": "flutter", "flutter": "3.44.9", "platforms": ["android", "ios"], "tabs": ["Today", "All habits", "Stats"]},
+  {"id": "portfolio", "repo": "bookchaowalit-website/portfolio-site-mobile", "kind": "flutter", "flutter": "3.44.9", "platforms": ["android", "ios"], "tabs": ["Home", "Projects", "Skills", "Contact", "Settings"]},
+  {"id": "art-gallery", "repo": "bookchaowalit-mobile/ai-art-gallery-mobile", "kind": "expo", "platforms": ["android", "ios"], "tabs": ["Gallery", "Profile"]},
+  {"id": "book-everything", "repo": "bookchaowalit-mobile/content-bookreviews-mobile", "kind": "expo", "platforms": ["android", "ios"], "tabs": ["Library", "Stats", "Profile"]},
+  {"id": "solo-empire", "repo": "bookchaowalit-mobile/content-reading-mobile", "kind": "react-native", "package": "com.bookchaowalit.soloempire", "platforms": ["android", "ios"], "tabs": ["Dashboard", "Ventures", "Goals", "Settings"]},
+  {"id": "projects-showcase", "repo": "bookchaowalit-mobile/portfolio-projects-showcase-mobile", "kind": "react-native", "package": "com.bookchaowalit.projectsshowcase", "platforms": ["android", "ios"], "tabs": ["Projects", "Overview", "Profile"]},
+  {"id": "reminders", "repo": "bookchaowalit-mobile/productivity-reminders-mobile", "kind": "capacitor", "package": "com.bookchaowalit.reminders", "name": "Reminders", "platforms": ["android", "ios"], "tabs": ["Home", "Explore", "Profile"]},
+  {"id": "trackit", "repo": "bookchaowalit-mobile/productivity-tracking-mobile", "kind": "nativescript", "platforms": ["android", "ios"], "tabs": ["Library", "Stats", "Profile"]},
+  {"id": "time-tracker", "repo": "bookchaowalit-mobile/productivity-time-tracker-mobile", "kind": "maui", "macos": "xcode-27", "platforms": ["android", "ios"], "tabs": ["Timer", "Reports"]},
+  {"id": "money-flow", "repo": "bookchaowalit-mobile/productivity-pomodoro-timer-mobile", "kind": "compose", "platforms": ["android"], "tabs": ["Home", "Stats", "History"]},
+  {"id": "mind-space", "repo": "bookchaowalit-mobile/productivity-journal-mobile", "kind": "swiftui", "package": "com.bookchaowalit.mindspace", "name": "MindSpace", "platforms": ["ios"], "tabs": ["Breathe", "Journal", "Stats"]}
+]

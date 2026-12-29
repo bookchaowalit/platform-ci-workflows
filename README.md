@@ -14,6 +14,9 @@ get no CI/CD.
 | [`image-scan.yml`](.github/workflows/image-scan.yml) | Builds the Dockerfile, exports the image as a tarball and scans it with Trivy (OS and language packages inside the image). Public repos: hosted runner. Private repos: runner `["self-hosted","linux","x64","docker"]` (rootless podman on the homelab box). `fail-on-findings: false` = report only (job summary + artifact) while a repo fixes its base image (v1.6.1). Opt-in (v1.6.0) |
 | [`design-floor.yml`](.github/workflows/design-floor.yml) | ADR-0007 design floor: builds the app, then runs the pinned checker (WCAG 2.2 AA floor, Thai typography, five widths) against its `design-floor.json`; report and screenshots as an artifact. Opt-in (v1.4.0; checker 1.1.0 since v1.5.0) |
 
+[`mobile-try/`](mobile-try/README.md) is not a reusable workflow: it builds our public mobile apps for private
+testing and opens each one on an Android emulator and an iPhone simulator.
+
 Everything runs as pinned binaries or pinned packages, without Docker, so the same workflows
 run on GitHub-hosted runners and on the Railway self-hosted runner.
 
