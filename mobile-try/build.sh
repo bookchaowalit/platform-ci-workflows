@@ -43,13 +43,21 @@ keep_app() {
 }
 
 xcode_app() { # workspace, scheme
+  local from=(-workspace "$1")
+  # A project without other parts has no workspace of its own until Xcode opens it.
+  [ -d "$1" ] || from=(-project "${1%/project.xcworkspace}")
+  # The fmt library of older React Native versions does not compile in Xcode 26 with its compile-time checks on.
+  if [ -d ios/Pods/fmt ]; then
+    find ios/Pods/fmt -name '*.h' -exec perl -pi -e \
+      's/define FMT_CONSTEVAL consteval/define FMT_CONSTEVAL/; s/define FMT_HAS_CONSTEVAL/define FMT_NO_CONSTEVAL/; s/define FMT_USE_CONSTEVAL 1/define FMT_USE_CONSTEVAL 0/' {} +
+  fi
   if [ -n "$STORE" ]; then
-    xcodebuild -workspace "$1" -scheme "$2" -configuration Release -sdk iphoneos \
+    xcodebuild "${from[@]}" -scheme "$2" -configuration Release -sdk iphoneos \
       -destination 'generic/platform=iOS' -derivedDataPath build-ios CODE_SIGNING_ALLOWED=NO -quiet
     keep_app "$(find build-ios/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -1)"
     return
   fi
-  xcodebuild -workspace "$1" -scheme "$2" -configuration Release -sdk iphonesimulator \
+  xcodebuild "${from[@]}" -scheme "$2" -configuration Release -sdk iphonesimulator \
     -destination 'generic/platform=iOS Simulator' -derivedDataPath build-ios \
     ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO -quiet
   keep_app "$(find build-ios/Build/Products/Release-iphonesimulator -maxdepth 1 -name '*.app' | head -1)"
