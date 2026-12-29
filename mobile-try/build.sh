@@ -1,0 +1,228 @@
+#!/usr/bin/env bash
+# Builds one app for private testing. Run in the app's checkout:
+#   KIND=flutter PLATFORM=android OUT=<folder> build.sh
+# Leaves app.apk (phones and emulator) and app-phone.apk (real phones only) in $OUT, or App.app for the iPhone
+# simulator. Missing native projects are generated here and thrown away with the checkout; the app's own
+# repository is not changed.
+set -euo pipefail
+
+: "${KIND:?}" "${PLATFORM:?}" "${OUT:?}"
+PACKAGE="${PACKAGE:-}"
+NAME="${NAME:-}"
+mkdir -p "$OUT"
+export CI=1
+
+# A key made for this run only: enough to install a test build, useless for a store.
+KEYSTORE="$OUT/test.keystore"
+make_key() {
+  [ -f "$KEYSTORE" ] || keytool -genkeypair -keystore "$KEYSTORE" -storepass android -keypass android -alias test \
+    -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Private test build" 2> /dev/null
+}
+
+# Package servers sometimes refuse a busy cloud machine for a moment: try once more, only for that kind of failure.
+twice() {
+  local log="$OUT/build.log"
+  if "$@" 2>&1 | tee "$log"; then return 0; fi
+  grep -qE 'status code (429|5[0-9][0-9])|already exists in file system|Connection reset|Read timed out' "$log" || return 1
+  echo "Download problem, trying again in 45 seconds"
+  rm -rf "$HOME/Library/Caches/org.swift.swiftpm/artifacts"
+  sleep 45
+  "$@"
+}
+
+keep_apk() { cp "$1" "$OUT/app.apk"; }
+keep_app() {
+  rm -rf "$OUT/App.app"
+  ditto "$1" "$OUT/App.app"
+}
+
+xcode_simulator() { # workspace, scheme
+  xcodebuild -workspace "$1" -scheme "$2" -configuration Release -sdk iphonesimulator \
+    -destination 'generic/platform=iOS Simulator' -derivedDataPath build-ios \
+    ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO -quiet
+  keep_app "$(find build-ios/Build/Products/Release-iphonesimulator -maxdepth 1 -name '*.app' | head -1)"
+}
+
+# Some lock files keep Expo's own modules inside node_modules/expo, where the native build does not look. Without
+# expo-file-system no font file can be opened, and every icon in the app stays empty.
+expo_modules() {
+  local module
+  for module in expo-file-system expo-keep-awake; do
+    if [ -d "node_modules/expo/node_modules/$module" ] && [ ! -d "node_modules/$module" ]; then
+      cp -R "node_modules/expo/node_modules/$module" "node_modules/$module"
+    fi
+  done
+}
+
+gradle_release() {
+  twice ./android/gradlew -p android assembleRelease -PreactNativeArchitectures=arm64-v8a,x86_64 --console=plain
+  keep_apk android/app/build/outputs/apk/release/app-release.apk
+}
+
+case "$KIND-$PLATFORM" in
+  flutter-android)
+    make_key
+    [ -d android ] || flutter create --platforms android --org com.bookchaowalit .
+    printf 'storeFile=%s\nstorePassword=android\nkeyPassword=android\nkeyAlias=test\n' "$KEYSTORE" > android/key.properties
+    flutter pub get --enforce-lockfile
+    twice flutter build apk --release --target-platform android-arm64,android-x64
+    keep_apk build/app/outputs/flutter-apk/app-release.apk
+    ;;
+  flutter-ios)
+    flutter pub get --enforce-lockfile
+    [ -d ios ] || flutter create --platforms ios --org com.bookchaowalit .
+    flutter build ios --simulator --debug
+    keep_app build/ios/iphonesimulator/Runner.app
+    ;;
+  expo-android)
+    npm ci
+    expo_modules
+    npx expo prebuild --platform android --no-install
+    gradle_release
+    ;;
+  expo-ios)
+    npm ci
+    expo_modules
+    npx expo prebuild --platform ios
+    workspace=$(find ios -maxdepth 1 -name '*.xcworkspace' | head -1)
+    xcode_simulator "$workspace" "$(basename "$workspace" .xcworkspace)"
+    ;;
+  react-native-android | react-native-ios)
+    npm ci
+    name=$(node -p "require('./app.json').name")
+    version=$(node -p "require('react-native/package.json').version")
+    case "$version" in
+      0.73.*)
+        cli=12.3.7
+        # The lock file has a newer release of this library that needs React Native 0.74.
+        [ ! -d node_modules/react-native-screens ] || npm install --no-save react-native-screens@3.35.0
+        ;;
+      *) cli=15.1.3 ;;
+    esac
+    # A repository without an android/ or ios/ folder gets it from the template of the same version.
+    if [ ! -d "$PLATFORM" ]; then
+      fresh=$(mktemp -d)
+      npx --yes "@react-native-community/cli@$cli" init "$name" --version "$version" --package-name "$PACKAGE" \
+        --directory "$fresh/app" --skip-install --skip-git-init
+      cp -R "$fresh/app/$PLATFORM" .
+    fi
+    fonts=node_modules/react-native-vector-icons
+    if [ "$PLATFORM" = android ]; then
+      if [ -d "$fonts" ]; then
+        echo 'apply from: file("../../node_modules/react-native-vector-icons/fonts.gradle")' >> android/app/build.gradle
+      fi
+      gradle_release
+    else
+      if [ -d "$fonts" ]; then
+        plist="ios/$name/Info.plist"
+        /usr/libexec/PlistBuddy -c 'Add :UIAppFonts array' "$plist"
+        for font in "$fonts"/Fonts/*.ttf; do
+          /usr/libexec/PlistBuddy -c "Add :UIAppFonts: string $(basename "$font")" "$plist"
+        done
+      fi
+      (cd ios && pod install)
+      xcode_simulator "ios/$name.xcworkspace" "$name"
+    fi
+    ;;
+  capacitor-android | capacitor-ios)
+    npm ci
+    npm run build
+    npm install "@capacitor/core@7" "@capacitor/cli@7" "@capacitor/$PLATFORM@7"
+    ls capacitor.config.* > /dev/null 2>&1 || npx cap init "$NAME" "$PACKAGE" --web-dir dist
+    if [ -d "$PLATFORM" ]; then npx cap sync "$PLATFORM"; else npx cap add "$PLATFORM"; fi
+    if [ "$PLATFORM" = android ]; then
+      twice ./android/gradlew -p android assembleDebug --console=plain
+      keep_apk android/app/build/outputs/apk/debug/app-debug.apk
+    else
+      xcode_simulator ios/App/App.xcworkspace App
+    fi
+    ;;
+  nativescript-android)
+    npm ci
+    npm ci --prefix tools/android
+    mkdir -p "$HOME/.gradle/init.d"
+    cp tools/android/ci-maven-central.init.gradle "$HOME/.gradle/init.d/trackit-maven-central.gradle"
+    twice npm run build:android:debug
+    keep_apk platforms/android/TrackIt-debug.apk
+    ;;
+  nativescript-ios)
+    # NativeScript names the iPhone app after the folder, and the name "app" collides with its own bundle folder.
+    copy=$(mktemp -d)/trackit
+    cp -R . "$copy"
+    cd "$copy"
+    npm ci
+    npm ci --prefix tools/android
+    if [ ! -d App_Resources/iOS ]; then
+      template=$(mktemp -d)
+      npm pack --pack-destination "$template" "@nativescript/template-blank-ts@8.8" > /dev/null
+      tar -xzf "$template"/*.tgz -C "$template"
+      cp -R "$template/package/App_Resources/iOS" App_Resources/iOS
+    fi
+    twice node tools/android/node_modules/nativescript/bin/tns build ios --no-hmr
+    keep_app "$(find platforms/ios/build -maxdepth 2 -name '*.app' | head -1)"
+    ;;
+  maui-android)
+    dotnet workload install maui-android
+    dotnet publish TimeTracker.csproj -f net11.0-android -c Release -p:AndroidPackageFormat=apk
+    keep_apk "$(find bin -name '*-Signed.apk' | head -1)"
+    ;;
+  maui-ios)
+    dotnet workload install maui-ios
+    dotnet build TimeTracker.csproj --configuration Debug -p:MauiIosSimulatorCheck=true
+    keep_app "$(find bin -name '*.app' -path '*iossimulator-arm64*' | head -1)"
+    ;;
+  compose-android)
+    twice ./gradlew :app:assembleDebug --console=plain
+    keep_apk app/build/outputs/apk/debug/app-debug.apk
+    ;;
+  swiftui-ios)
+    # A Swift package has no app bundle: wrap the same sources in a throwaway Xcode project. The target is not
+    # called $NAME, because the package already brings a scheme with that name.
+    command -v xcodegen > /dev/null || brew install --quiet xcodegen
+    cat > project.yml << YML
+name: $NAME
+options:
+  deploymentTarget: {iOS: "17.0"}
+packages:
+  Core: {path: .}
+targets:
+  ${NAME}App:
+    type: application
+    platform: iOS
+    sources: [Sources/$NAME]
+    dependencies:
+      - {package: Core, product: ${NAME}Core}
+    settings:
+      PRODUCT_NAME: $NAME
+      PRODUCT_BUNDLE_IDENTIFIER: $PACKAGE
+      GENERATE_INFOPLIST_FILE: YES
+      INFOPLIST_KEY_UILaunchScreen_Generation: YES
+      SWIFT_VERSION: "5.0"
+YML
+    xcodegen generate
+    xcode_simulator "$NAME.xcodeproj/project.xcworkspace" "${NAME}App"
+    ;;
+  *)
+    echo "no way to build $KIND for $PLATFORM" >&2
+    exit 2
+    ;;
+esac
+
+if [ "$PLATFORM" = android ]; then
+  tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+  make_key
+  # A smaller copy for a real phone: the emulator's half taken out, then aligned and signed again.
+  cp "$OUT/app.apk" "$OUT/work.apk"
+  zip -q -d "$OUT/work.apk" 'lib/x86/*' 'lib/x86_64/*' || [ $? -eq 12 ]
+  "$tools/zipalign" -f -P 16 4 "$OUT/work.apk" "$OUT/app-phone.apk"
+  # Both files get the same key, so one can replace the other on a phone.
+  for apk in app.apk app-phone.apk; do
+    "$tools/apksigner" sign --ks "$KEYSTORE" --ks-pass pass:android "$OUT/$apk"
+    "$tools/apksigner" verify "$OUT/$apk"
+  done
+  rm -f "$OUT/work.apk" "$OUT"/*.idsig "$KEYSTORE"
+  "$tools/aapt2" dump badging "$OUT/app.apk" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" > "$OUT/app-id.txt"
+else
+  /usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$OUT/App.app/Info.plist" > "$OUT/app-id.txt"
+fi
+test -s "$OUT/app-id.txt"
