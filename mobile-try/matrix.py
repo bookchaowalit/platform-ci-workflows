@@ -62,6 +62,11 @@ def flow(app_id: str, tabs: list[str]) -> str:
     for number, tab in enumerate(tabs, 1):
         lines += [
             "- tapOn: " + json.dumps(pattern(tab)),
+            # A slow cloud machine can stand still before the new tab is drawn: wait 3 seconds in any case.
+            "- extendedWaitUntil:",
+            "    visible: no-such-text-just-wait",
+            "    timeout: 3000",
+            "    optional: true",
             "- waitForAnimationToEnd:",
             "    timeout: 5000",
             f"- takeScreenshot: {number}-{tab.lower().replace(' ', '-')}",
