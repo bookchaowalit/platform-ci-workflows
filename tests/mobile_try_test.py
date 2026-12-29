@@ -36,6 +36,7 @@ class MobileTryTest(unittest.TestCase):
     def test_an_app_can_live_in_a_folder_and_bring_an_icon_from_here(self):
         rows = {row["id"]: row for row in kit.matrix(APPS, "kinetik,mind-space", "ios", "store")}
         self.assertEqual((rows["kinetik"]["folder"], rows["kinetik"]["icon"]), ("mobile", ""))
+        self.assertEqual(rows["kinetik"]["runner"], "macos-26")
         self.assertEqual((rows["mind-space"]["folder"], rows["mind-space"]["icon"]), (".", "mind-space.png"))
 
     def test_refuses_an_unknown_app_or_an_empty_choice(self):

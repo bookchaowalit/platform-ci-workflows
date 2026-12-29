@@ -326,6 +326,12 @@ if [ -n "$STORE" ]; then
     /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string $BUILD" "$OUT/App.app/Info.plist"
   # A generated iPhone project makes up its own name; apps.json has the one that is registered at Apple.
   [ -z "${IOS_ID:-}" ] || /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $IOS_ID" "$OUT/App.app/Info.plist"
+  # Apple refuses the name of one of its own apps.
+  if [ -n "${IOS_TITLE:-}" ]; then
+    /usr/libexec/PlistBuddy -c "Set :CFBundleName $IOS_TITLE" "$OUT/App.app/Info.plist"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName $IOS_TITLE" "$OUT/App.app/Info.plist" ||
+      /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string $IOS_TITLE" "$OUT/App.app/Info.plist"
+  fi
 fi
 if [ "$PLATFORM" = android ]; then
   tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)

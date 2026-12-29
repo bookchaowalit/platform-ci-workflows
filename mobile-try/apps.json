@@ -8,10 +8,10 @@
   {"id": "book-everything", "repo": "bookchaowalit-mobile/content-bookreviews-mobile", "kind": "expo", "platforms": ["android", "ios"], "tabs": ["Library", "Stats", "Profile"]},
   {"id": "solo-empire", "repo": "bookchaowalit-mobile/content-reading-mobile", "kind": "react-native", "package": "com.bookchaowalit.soloempire", "platforms": ["android", "ios"], "tabs": ["Dashboard", "Ventures", "Goals", "Settings"]},
   {"id": "projects-showcase", "repo": "bookchaowalit-mobile/portfolio-projects-showcase-mobile", "kind": "react-native", "package": "com.bookchaowalit.projectsshowcase", "platforms": ["android", "ios"], "tabs": ["Projects", "Overview", "Profile"]},
-  {"id": "reminders", "repo": "bookchaowalit-mobile/productivity-reminders-mobile", "kind": "capacitor", "package": "com.bookchaowalit.reminders", "name": "Reminders", "platforms": ["android", "ios"], "tabs": ["Home", "Explore", "Profile"]},
+  {"id": "reminders", "repo": "bookchaowalit-mobile/productivity-reminders-mobile", "kind": "capacitor", "package": "com.bookchaowalit.reminders", "name": "Reminders", "ios_title": "My Reminders", "platforms": ["android", "ios"], "tabs": ["Home", "Explore", "Profile"]},
   {"id": "trackit", "repo": "bookchaowalit-mobile/productivity-tracking-mobile", "kind": "nativescript", "platforms": ["android", "ios"], "tabs": ["Library", "Stats", "Profile"]},
   {"id": "time-tracker", "repo": "bookchaowalit-mobile/productivity-time-tracker-mobile", "kind": "maui", "macos": "xcode-27", "platforms": ["android", "ios"], "tabs": ["Timer", "Reports"]},
   {"id": "money-flow", "repo": "bookchaowalit-mobile/productivity-pomodoro-timer-mobile", "kind": "compose", "platforms": ["android"], "tabs": ["Home", "Stats", "History"]},
   {"id": "mind-space", "repo": "bookchaowalit-mobile/productivity-journal-mobile", "kind": "swiftui", "package": "com.bookchaowalit.mindspace", "name": "MindSpace", "platforms": ["ios"], "tabs": ["Breathe", "Journal", "Stats"]},
-  {"id": "kinetik", "repo": "bookchaowalit-agency/agency-main-web", "folder": "mobile", "kind": "expo", "platforms": ["ios"], "tabs": []}
+  {"id": "kinetik", "repo": "bookchaowalit-agency/agency-main-web", "folder": "mobile", "kind": "expo", "macos": "macos-26", "platforms": ["ios"], "tabs": ["แพ็กเกจ", "SEO", "ขอราคา", "ติดต่อ"]}
 ]

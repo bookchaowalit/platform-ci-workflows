@@ -21,7 +21,8 @@ The Android files are signed with a key made for that run, so uninstall the old 
 ## Add an app
 
 Add a row to [`apps.json`](apps.json): `id`, `repo` (public only), `kind`, `platforms`, and `tabs`, the labels of the
-tabs to open. `ios` is the app's name at Apple when the generated project would get another one. `folder` is for an app that is not at the
+tabs to open. `ios` is the app's name at Apple when the generated project would get another one. `ios_title` is the name under the icon when Apple
+refuses the app's own one. `folder` is for an app that is not at the
 root of its repository. A picture `icons/<id>.png` (1024 x 1024, no transparency) becomes the iPhone icon of an app that has no
 iPhone project of its own. `build.sh` knows how to build each kind. An app without an `android/` or `ios/` folder gets one from the
 framework's own template during the build; the app's repository is not changed.

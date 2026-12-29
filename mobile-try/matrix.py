@@ -42,6 +42,7 @@ def matrix(apps: list[dict], wanted: str = "all", platform: str = "all", purpose
                         "package": app.get("package", ""),
                         "name": app.get("name", ""),
                         "ios": app.get("ios", ""),
+                        "ios_title": app.get("ios_title", ""),
                         "folder": app.get("folder", "."),
                         "icon": f"{app['id']}.png" if (ICONS / f"{app['id']}.png").exists() else "",
                         "tabs": json.dumps(app["tabs"], ensure_ascii=False),

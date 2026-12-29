@@ -76,6 +76,7 @@ jobs:
       NAME: ${{ matrix.name }}
       TABS: ${{ matrix.tabs }}
       IOS_ID: ${{ matrix.ios }}
+      IOS_TITLE: ${{ matrix.ios_title }}
       ICON: ${{ matrix.icon && format('{0}/kit/mobile-try/icons/{1}', github.workspace, matrix.icon) || '' }}
       STORE: ${{ inputs.purpose == 'store' && '1' || '' }}
       BUILD: ${{ needs.list.outputs.build }}
