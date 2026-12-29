@@ -126,8 +126,11 @@ class AppStore:
         rows = [a for a in self.get("apps", **{"filter[bundleId]": bundle})["data"] if a["attributes"]["bundleId"] == bundle]
         return rows[0] if rows else None
 
-    def test_state(self, app, version) -> str:
-        rows = self.get("builds", **{"filter[app]": app, "filter[version]": version, "sort": "-uploadedDate", "limit": 1})["data"]
+    def test_state(self, app, build, version="") -> str:
+        query = {"filter[app]": app, "filter[version]": build, "sort": "-uploadedDate", "limit": 1}
+        if version:
+            query["filter[preReleaseVersion.version]"] = version
+        rows = self.get("builds", **query)["data"]
         return self.get(f"builds/{rows[0]['id']}/buildBetaDetail")["data"]["attributes"]["internalBuildState"] if rows else "PROCESSING"
 
     def profile(self, bundle, serial) -> bytes:
@@ -157,7 +160,7 @@ class AppStore:
 
 def ready(state: str) -> str:
     if state in ("READY_FOR_BETA_TESTING", "IN_BETA_TESTING"):
-        return "The testers can install it now"
+        return "Ready: testers in the groups that have this build can install it"
     if state == "MISSING_EXPORT_COMPLIANCE":
         return "NOT ready for the testers: answer the encryption question for this build in App Store Connect, TestFlight"
     return f"Not ready for the testers yet ({state}): look again with `status`"
@@ -299,7 +302,7 @@ def upload_ios(ipa: Path, info: dict, store: AppStore):
     names = [g["name"] for g in groups if g["isInternalGroup"] and g.get("hasAccessToAllBuilds")]
     print("Apple took the build.", f"TestFlight groups that get it: {', '.join(names)}" if names else
           "No internal group gets new builds by itself: add it to a group in App Store Connect, TestFlight")
-    print(ready(store.test_state(app["id"], info["CFBundleVersion"])))
+    print(ready(store.test_state(app["id"], info["CFBundleVersion"], info["CFBundleShortVersionString"])))
 
 
 # --- Google ----------------------------------------------------------------------------------------------------------
@@ -400,7 +403,8 @@ def sign_android(folder: Path, work: Path) -> tuple[Path, dict]:
     if fingerprint(ours) != fingerprint(theirs):
         raise Stop("the bundle carries another key")
     # The last good one stays until this one is checked.
-    signed = Path(shutil.move(signed, folder / "app-signed.aab"))
+    shutil.copy(signed, folder / "app-signed.new")
+    signed = (folder / "app-signed.new").replace(folder / "app-signed.aab")
     print(f"signed {facts['package']} {facts['name']} ({facts['code']}), API {facts['target']}, {signed.stat().st_size / 1e6:.1f} MB")
     return signed, facts
 

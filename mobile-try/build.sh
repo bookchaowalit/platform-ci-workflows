@@ -287,6 +287,7 @@ if [ -n "$STORE" ] && [ "$PLATFORM" = android ]; then
   exit 0
 fi
 if [ -n "$STORE" ]; then
+  rm -f "$OUT/App.entitlements"
   rights=$(find . -name '*.entitlements' -not -path '*/Pods/*' -not -path '*/node_modules/*' -not -path '*/build*' -not -path '*/macos/*' \
     -not -name '*Debug*')
   if [ "$(grep -c . <<< "$rights")" -gt 1 ]; then
