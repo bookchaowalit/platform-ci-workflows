@@ -29,6 +29,10 @@ class MobileTryTest(unittest.TestCase):
         rows = kit.matrix(APPS, "goal-tracker, mind-space", "ios")
         self.assertEqual([(r["id"], r["platform"]) for r in rows], [("goal-tracker", "ios"), ("mind-space", "ios")])
 
+    def test_a_store_build_uses_a_mac_with_the_sdk_apple_asks_for(self):
+        self.assertEqual(kit.matrix(APPS, "goal-tracker", "ios", "store")[0]["runner"], "macos-26")
+        self.assertEqual(kit.matrix(APPS, "goal-tracker", "ios")[0]["runner"], "macos-15")
+
     def test_refuses_an_unknown_app_or_an_empty_choice(self):
         for wanted, platform in (("goal-traker", "all"), (",", "all"), ("mind-space", "android")):
             with self.assertRaises(ValueError):
