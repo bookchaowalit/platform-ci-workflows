@@ -7,6 +7,7 @@
 #
 # With STORE=1 it leaves what a store takes instead, not signed: app.aab, or App.app for a real iPhone and the
 # project's App.entitlements. BUILD is then the build number. mobile-store/release.py signs and uploads them.
+# ICON is a picture for an iPhone project that is generated here and has none (icons/<id>.png).
 set -euo pipefail
 
 : "${KIND:?}" "${PLATFORM:?}" "${OUT:?}"
@@ -40,6 +41,14 @@ set_version_code() { perl -pi -e 's/(versionCode\s*=?\s*)\d+/$1$ENV{BUILD}/' "$1
 keep_app() {
   rm -rf "$OUT/App.app"
   ditto "$1" "$OUT/App.app"
+}
+
+# One picture is enough: Xcode makes the other sizes.
+ios_icon() { # the .appiconset folder
+  [ -n "${ICON:-}" ] || return 0
+  mkdir -p "$1"
+  cp "$ICON" "$1/icon.png"
+  echo '{"images":[{"filename":"icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}' > "$1/Contents.json"
 }
 
 xcode_app() { # workspace, scheme
@@ -156,6 +165,7 @@ case "$KIND-$PLATFORM" in
           /usr/libexec/PlistBuddy -c "Add :UIAppFonts: string $(basename "$font")" "$plist"
         done
       fi
+      ios_icon "ios/$name/Images.xcassets/AppIcon.appiconset"
       (cd ios && pod install)
       xcode_app "ios/$name.xcworkspace" "$name"
     fi
@@ -252,6 +262,9 @@ case "$KIND-$PLATFORM" in
     # A Swift package has no app bundle: wrap the same sources in a throwaway Xcode project. The target is not
     # called $NAME, because the package already brings a scheme with that name.
     command -v xcodegen > /dev/null || brew install --quiet xcodegen
+    mkdir -p Assets.xcassets
+    echo '{"info":{"author":"xcode","version":1}}' > Assets.xcassets/Contents.json
+    ios_icon Assets.xcassets/AppIcon.appiconset
     cat > project.yml << YML
 name: $NAME
 options:
@@ -262,13 +275,18 @@ targets:
   ${NAME}App:
     type: application
     platform: iOS
-    sources: [Sources/$NAME]
+    sources: [Sources/$NAME, Assets.xcassets]
     dependencies:
       - {package: Core, product: ${NAME}Core}
     settings:
       PRODUCT_NAME: $NAME
       PRODUCT_BUNDLE_IDENTIFIER: $PACKAGE
       GENERATE_INFOPLIST_FILE: YES
+      MARKETING_VERSION: "1.0"
+      CURRENT_PROJECT_VERSION: "$BUILD"
+      ${ICON:+ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon}
+      INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
+      TARGETED_DEVICE_FAMILY: "1"
       INFOPLIST_KEY_UILaunchScreen_Generation: YES
       SWIFT_VERSION: "5.0"
 YML

@@ -12,5 +12,6 @@
   {"id": "trackit", "repo": "bookchaowalit-mobile/productivity-tracking-mobile", "kind": "nativescript", "platforms": ["android", "ios"], "tabs": ["Library", "Stats", "Profile"]},
   {"id": "time-tracker", "repo": "bookchaowalit-mobile/productivity-time-tracker-mobile", "kind": "maui", "macos": "xcode-27", "platforms": ["android", "ios"], "tabs": ["Timer", "Reports"]},
   {"id": "money-flow", "repo": "bookchaowalit-mobile/productivity-pomodoro-timer-mobile", "kind": "compose", "platforms": ["android"], "tabs": ["Home", "Stats", "History"]},
-  {"id": "mind-space", "repo": "bookchaowalit-mobile/productivity-journal-mobile", "kind": "swiftui", "package": "com.bookchaowalit.mindspace", "name": "MindSpace", "platforms": ["ios"], "tabs": ["Breathe", "Journal", "Stats"]}
+  {"id": "mind-space", "repo": "bookchaowalit-mobile/productivity-journal-mobile", "kind": "swiftui", "package": "com.bookchaowalit.mindspace", "name": "MindSpace", "platforms": ["ios"], "tabs": ["Breathe", "Journal", "Stats"]},
+  {"id": "kinetik", "repo": "bookchaowalit-agency/agency-main-web", "folder": "mobile", "kind": "expo", "platforms": ["ios"], "tabs": []}
 ]
