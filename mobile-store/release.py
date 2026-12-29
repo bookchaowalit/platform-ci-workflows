@@ -153,20 +153,23 @@ class AppStore:
 def rights(profile: dict, wanted: dict, team: str, bundle: str) -> dict:
     """The rights signed into the app: what every app needs, and what the project asks for if Apple allows it."""
 
+    allowed = profile["Entitlements"]
+    # Older accounts have apps whose prefix is not the team's number.
+    prefix, _, name = allowed["application-identifier"].partition(".")
+    if name != bundle:
+        raise Stop(f"the profile is for {name}, the app is {bundle}")
+
     def fill(value):
         if isinstance(value, str):
-            value = value.replace("$(AppIdentifierPrefix)", f"{team}.").replace("$(TeamIdentifierPrefix)", f"{team}.")
+            value = value.replace("$(AppIdentifierPrefix)", f"{prefix}.").replace("$(TeamIdentifierPrefix)", f"{team}.")
             return value.replace("$(CFBundleIdentifier)", bundle).replace("$(PRODUCT_BUNDLE_IDENTIFIER)", bundle)
         return [fill(v) for v in value] if isinstance(value, list) else value
 
-    allowed = profile["Entitlements"]
-    if allowed["application-identifier"] != f"{team}.{bundle}":
-        raise Stop(f"the profile is for {allowed['application-identifier']}, the app is {team}.{bundle}")
     result = {
-        "application-identifier": f"{team}.{bundle}",
+        "application-identifier": f"{prefix}.{bundle}",
         "com.apple.developer.team-identifier": team,
         "get-task-allow": False,
-        "keychain-access-groups": [f"{team}.{bundle}"],
+        "keychain-access-groups": [f"{prefix}.{bundle}"],
     }
     if allowed.get("beta-reports-active"):
         result["beta-reports-active"] = True
@@ -312,17 +315,18 @@ class Play:
             self.edits(package, "DELETE", f"/{edit}")
 
     def upload(self, package, bundle: Path) -> str:
+        edit = self.edits(package, "POST", data={})["id"]
+        # A commit also sends whatever else waits in Play Console: only for an app that is on no other track.
+        tracks = self.edits(package, "GET", f"/{edit}/tracks").get("tracks", [])
+        others = [t["track"] for t in tracks if t["track"] != "internal" and t.get("releases")]
+        if others:
+            raise Stop(
+                f"{package} is also on {', '.join(others)}, and Google sends all waiting changes at once: "
+                "upload app-signed.aab in Play Console instead"
+            )
+        address = f"{PLAY}upload/androidpublisher/v3/applications/{package}/edits/{edit}/bundles?uploadType=media"
+        sent = http(address, self.token, "POST", bundle.read_bytes(), {"Content-Type": "application/octet-stream"}, 900)
         for status in ("completed", "draft"):
-            edit = self.edits(package, "POST", data={})["id"]
-            # A commit also sends whatever else waits in Play Console: only for an app that is on no other track.
-            others = [t["track"] for t in self.edits(package, "GET", f"/{edit}/tracks").get("tracks", []) if t["track"] != "internal" and t.get("releases")]
-            if others:
-                raise Stop(
-                    f"{package} is also on {', '.join(others)}, and Google sends all waiting changes at once: "
-                    "upload app-signed.aab in Play Console instead"
-                )
-            sent = http(f"{PLAY}upload/androidpublisher/v3/applications/{package}/edits/{edit}/bundles?uploadType=media",
-                        self.token, "POST", bundle.read_bytes(), {"Content-Type": "application/octet-stream"}, 900)
             release = {"versionCodes": [str(sent["versionCode"])], "status": status}
             self.edits(package, "PUT", f"/{edit}/tracks/internal", {"track": "internal", "releases": [release]})
             try:

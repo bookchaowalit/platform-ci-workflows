@@ -10,7 +10,7 @@ The work is split so that the keys stay in one place:
 2. **Sign and send** where the keys are (Linux is enough): [`release.py`](release.py).
 
 ```bash
-# 1. build (number: year, month, day and hour, unless -f build=... is given)
+# 1. build (number: year, month, day and hour; a second build in the same hour needs its own, -f build=...)
 gh workflow run mobile-try.yml -R bookchaowalit/platform-ci-workflows -f apps=portfolio -f platform=ios -f purpose=store
 gh run download <run> -R bookchaowalit/platform-ci-workflows -n portfolio-ios-store -D out/portfolio-ios
 
@@ -40,6 +40,7 @@ The stores' APIs cannot make an app. A name is final once a build is uploaded.
 
 - iPhone: a device build, the iOS 26 SDK or newer, an icon, no extensions (they need their own profile: not supported
   yet), and that every right the project asks for is on at Apple. The App Store profile is made when it is missing.
+- Not while an upload runs: `status` for the same Google Play app, because Google allows one open edit.
 - Android: not a debug build, Android API 36 or newer, and that the bundle carries our upload key.
 
 ## The keys

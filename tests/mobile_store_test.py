@@ -39,6 +39,11 @@ class RightsTest(unittest.TestCase):
         allowed = {"Entitlements": {**PROFILE["Entitlements"], "keychain-access-groups": ["TEAM.*"]}}
         self.assertEqual(kit.rights(allowed, wanted, "TEAM", "a.b")["keychain-access-groups"], ["TEAM.a.b"])
 
+    def test_an_older_app_keeps_its_own_prefix(self):
+        old = {"Entitlements": {"application-identifier": "OLD.a.b"}}
+        found = kit.rights(old, {}, "TEAM", "a.b")
+        self.assertEqual((found["application-identifier"], found["com.apple.developer.team-identifier"]), ("OLD.a.b", "TEAM"))
+
     def test_refuses_a_right_that_is_off_and_a_foreign_profile(self):
         with self.assertRaisesRegex(kit.Stop, "healthkit"):
             kit.rights(PROFILE, {"com.apple.developer.healthkit": True}, "TEAM", "a.b")
