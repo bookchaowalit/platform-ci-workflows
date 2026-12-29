@@ -128,8 +128,8 @@ case "$KIND-$PLATFORM" in
     npm ci
     npm run build
     npm install "@capacitor/core@7" "@capacitor/cli@7" "@capacitor/$PLATFORM@7"
-    npx cap init "$NAME" "$PACKAGE" --web-dir dist
-    npx cap add "$PLATFORM"
+    ls capacitor.config.* > /dev/null 2>&1 || npx cap init "$NAME" "$PACKAGE" --web-dir dist
+    if [ -d "$PLATFORM" ]; then npx cap sync "$PLATFORM"; else npx cap add "$PLATFORM"; fi
     if [ "$PLATFORM" = android ]; then
       twice ./android/gradlew -p android assembleDebug --console=plain
       keep_apk android/app/build/outputs/apk/debug/app-debug.apk

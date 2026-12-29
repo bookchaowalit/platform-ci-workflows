@@ -14,7 +14,7 @@ Each app gives these artifacts, kept for 14 days:
 |---|---|
 | `<id>-android` | `app-phone.apk` for a real phone, `app.apk` for phones and the emulator |
 | `<id>-ios` | `App.zip`, an app for the iPhone **simulator**; a real iPhone needs an Apple account |
-| `<id>-<system>-screens` | A picture of every tab, and the crash log on Android |
+| `<id>-<system>-screens` | A picture of every tab, and the crash log on Android. Look at them: a run passes when the app stays open, not when every page is right |
 
 The Android files are signed with a key made for that run, so uninstall the old test build before installing a new one.
 

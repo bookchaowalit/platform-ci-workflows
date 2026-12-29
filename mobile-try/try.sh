@@ -32,7 +32,10 @@ if ! open_app; then
   grep -rqs --include=maestro.log 'device offline' "$screens" || exit 1
   echo "The emulator lost its connection, trying again"
   rm -rf "${screens:?}"/*
-  adb -s "$DEVICE" wait-for-device
+  for _ in $(seq 60); do
+    [ "$(adb -s "$DEVICE" get-state 2> /dev/null)" != device ] || break
+    sleep 2
+  done
   sleep 10
   open_app
 fi
