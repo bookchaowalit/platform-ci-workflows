@@ -83,6 +83,11 @@ class CheckTest(unittest.TestCase):
 
 
 class MessageTest(unittest.TestCase):
+    def test_says_when_the_testers_cannot_install_yet(self):
+        self.assertIn("can install", kit.ready("IN_BETA_TESTING"))
+        self.assertIn("encryption question", kit.ready("MISSING_EXPORT_COMPLIANCE"))
+        self.assertIn("Not ready", kit.ready("PROCESSING"))
+
     def test_only_https(self):
         for url in ("file:///etc/hosts", "http://example.com/"):
             with self.assertRaisesRegex(kit.Stop, "not https"):

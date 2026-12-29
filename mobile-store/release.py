@@ -126,6 +126,10 @@ class AppStore:
         rows = [a for a in self.get("apps", **{"filter[bundleId]": bundle})["data"] if a["attributes"]["bundleId"] == bundle]
         return rows[0] if rows else None
 
+    def test_state(self, app, version) -> str:
+        rows = self.get("builds", **{"filter[app]": app, "filter[version]": version, "sort": "-uploadedDate", "limit": 1})["data"]
+        return self.get(f"builds/{rows[0]['id']}/buildBetaDetail")["data"]["attributes"]["internalBuildState"] if rows else "PROCESSING"
+
     def profile(self, bundle, serial) -> bytes:
         """The App Store profile of this app for our certificate; made when there is none."""
         rows = [b for b in self.get("bundleIds", **{"filter[identifier]": bundle, "limit": 200})["data"] if b["attributes"]["identifier"] == bundle]
@@ -149,6 +153,14 @@ class AppStore:
         )
         print(f"made a profile for {bundle}")
         return base64.b64decode(made["data"]["attributes"]["profileContent"])
+
+
+def ready(state: str) -> str:
+    if state in ("READY_FOR_BETA_TESTING", "IN_BETA_TESTING"):
+        return "The testers can install it now"
+    if state == "MISSING_EXPORT_COMPLIANCE":
+        return "NOT ready for the testers: answer the encryption question for this build in App Store Connect, TestFlight"
+    return f"Not ready for the testers yet ({state}): look again with `status`"
 
 
 def rights(profile: dict, wanted: dict, team: str, bundle: str) -> dict:
@@ -285,8 +297,9 @@ def upload_ios(ipa: Path, info: dict, store: AppStore):
         raise Stop("Apple is still working on it after 30 minutes: look with `status`")
     groups = [g["attributes"] for g in store.get("betaGroups", **{"filter[app]": app["id"], "limit": 200})["data"]]
     names = [g["name"] for g in groups if g["isInternalGroup"] and g.get("hasAccessToAllBuilds")]
-    print("Apple took the build.", f"TestFlight gives it to: {', '.join(names)}" if names else
+    print("Apple took the build.", f"TestFlight groups that get it: {', '.join(names)}" if names else
           "No internal group gets new builds by itself: add it to a group in App Store Connect, TestFlight")
+    print(ready(store.test_state(app["id"], info["CFBundleVersion"])))
 
 
 # --- Google ----------------------------------------------------------------------------------------------------------
@@ -368,7 +381,7 @@ def sign_android(folder: Path, work: Path) -> tuple[Path, dict]:
     xml = run("java", "-jar", tool("bundletool.jar"), "dump", "manifest", "--bundle", folder / "app.aab")
     facts = manifest_facts(xml)
     check_android(facts)
-    signed = folder / "app-signed.aab"
+    signed = work / "app-signed.aab"
     shutil.copy(folder / "app.aab", signed)
     # Any test signature of the build goes away first; zip answers 12 when there is none.
     subprocess.run(["zip", "-q", "-d", signed, "META-INF/*.SF", "META-INF/*.RSA", "META-INF/*.EC", "META-INF/MANIFEST.MF"], check=False)
@@ -386,6 +399,8 @@ def sign_android(folder: Path, work: Path) -> tuple[Path, dict]:
     theirs = run("keytool", "-printcert", "-rfc", "-jarfile", signed)
     if fingerprint(ours) != fingerprint(theirs):
         raise Stop("the bundle carries another key")
+    # The last good one stays until this one is checked.
+    signed = Path(shutil.move(signed, folder / "app-signed.aab"))
     print(f"signed {facts['package']} {facts['name']} ({facts['code']}), API {facts['target']}, {signed.stat().st_size / 1e6:.1f} MB")
     return signed, facts
 
@@ -414,6 +429,8 @@ def status(packages):
         last = builds[0]["attributes"] if builds else None
         text = f"build {last['version']}, {last['processingState'].lower()}, until {last['expirationDate'][:10]}" if last else "no build"
         print(f"  {app['attributes']['bundleId']}: {text}{' (expired)' if last and last['expired'] else ''}")
+        if last and not last["expired"]:
+            print("   ", ready(store.test_state(app["id"], last["version"])))
     print("Google Play")
     play = Play()
     for package in packages:

@@ -288,7 +288,11 @@ if [ -n "$STORE" ] && [ "$PLATFORM" = android ]; then
 fi
 if [ -n "$STORE" ]; then
   rights=$(find . -name '*.entitlements' -not -path '*/Pods/*' -not -path '*/node_modules/*' -not -path '*/build*' -not -path '*/macos/*' \
-    -not -name '*Debug*' | head -1)
+    -not -name '*Debug*')
+  if [ "$(grep -c . <<< "$rights")" -gt 1 ]; then
+    printf 'more than one entitlements file, choose the one of the app in build.sh:\n%s\n' "$rights" >&2
+    exit 1
+  fi
   [ -z "$rights" ] || cp "$rights" "$OUT/App.entitlements"
   /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD" "$OUT/App.app/Info.plist" ||
     /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string $BUILD" "$OUT/App.app/Info.plist"
