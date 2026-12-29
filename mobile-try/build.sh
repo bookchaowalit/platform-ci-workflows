@@ -19,6 +19,17 @@ make_key() {
     -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Private test build" 2> /dev/null
 }
 
+# Package servers sometimes refuse a busy cloud machine for a moment: try once more, only for that kind of failure.
+twice() {
+  local log="$OUT/build.log"
+  if "$@" 2>&1 | tee "$log"; then return 0; fi
+  grep -qE 'status code (429|5[0-9][0-9])|already exists in file system|Connection reset|Read timed out' "$log" || return 1
+  echo "Download problem, trying again in 45 seconds"
+  rm -rf "$HOME/Library/Caches/org.swift.swiftpm/artifacts"
+  sleep 45
+  "$@"
+}
+
 keep_apk() { cp "$1" "$OUT/app.apk"; }
 keep_app() {
   rm -rf "$OUT/App.app"
@@ -33,7 +44,7 @@ xcode_simulator() { # workspace, scheme
 }
 
 gradle_release() {
-  (cd android && ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a,x86_64 --console=plain)
+  twice ./android/gradlew -p android assembleRelease -PreactNativeArchitectures=arm64-v8a,x86_64 --console=plain
   keep_apk android/app/build/outputs/apk/release/app-release.apk
 }
 
@@ -42,7 +53,7 @@ case "$KIND-$PLATFORM" in
     make_key
     printf 'storeFile=%s\nstorePassword=android\nkeyPassword=android\nkeyAlias=test\n' "$KEYSTORE" > android/key.properties
     flutter pub get --enforce-lockfile
-    flutter build apk --release --target-platform android-arm64,android-x64
+    twice flutter build apk --release --target-platform android-arm64,android-x64
     keep_apk build/app/outputs/flutter-apk/app-release.apk
     ;;
   flutter-ios)
@@ -67,7 +78,11 @@ case "$KIND-$PLATFORM" in
     name=$(node -p "require('./app.json').name")
     version=$(node -p "require('react-native/package.json').version")
     case "$version" in
-      0.73.*) cli=12.3.7 ;;
+      0.73.*)
+        cli=12.3.7
+        # The lock file has a newer release of this library that needs React Native 0.74.
+        [ ! -d node_modules/react-native-screens ] || npm install --no-save react-native-screens@3.35.0
+        ;;
       *) cli=15.1.3 ;;
     esac
     # The repository keeps no android/ or ios/ folder: take them from the template of the same version.
@@ -100,7 +115,7 @@ case "$KIND-$PLATFORM" in
     npx cap init "$NAME" "$PACKAGE" --web-dir dist
     npx cap add "$PLATFORM"
     if [ "$PLATFORM" = android ]; then
-      (cd android && ./gradlew assembleDebug --console=plain)
+      twice ./android/gradlew -p android assembleDebug --console=plain
       keep_apk android/app/build/outputs/apk/debug/app-debug.apk
     else
       xcode_simulator ios/App/App.xcworkspace App
@@ -111,7 +126,7 @@ case "$KIND-$PLATFORM" in
     npm ci --prefix tools/android
     mkdir -p "$HOME/.gradle/init.d"
     cp tools/android/ci-maven-central.init.gradle "$HOME/.gradle/init.d/trackit-maven-central.gradle"
-    npm run build:android:debug
+    twice npm run build:android:debug
     keep_apk platforms/android/TrackIt-debug.apk
     ;;
   nativescript-ios)
@@ -123,21 +138,21 @@ case "$KIND-$PLATFORM" in
       tar -xzf "$template"/*.tgz -C "$template"
       cp -R "$template/package/App_Resources/iOS" App_Resources/iOS
     fi
-    node tools/android/node_modules/nativescript/bin/tns build ios --no-hmr
+    twice node tools/android/node_modules/nativescript/bin/tns build ios --no-hmr
     keep_app "$(find platforms/ios/build -maxdepth 2 -name '*.app' | head -1)"
     ;;
   maui-android)
     dotnet workload install maui-android
     dotnet publish TimeTracker.csproj -f net11.0-android -c Release -p:AndroidPackageFormat=apk
-    keep_apk "$(find bin/Release -name '*-Signed.apk' | head -1)"
+    keep_apk "$(find bin -name '*-Signed.apk' | head -1)"
     ;;
   maui-ios)
     dotnet workload install maui-ios
     dotnet build TimeTracker.csproj --configuration Debug -p:MauiIosSimulatorCheck=true
-    keep_app "$(find bin/Debug -name '*.app' -path '*iossimulator-arm64*' | head -1)"
+    keep_app "$(find bin -name '*.app' -path '*iossimulator-arm64*' | head -1)"
     ;;
   compose-android)
-    ./gradlew :app:assembleDebug --console=plain
+    twice ./gradlew :app:assembleDebug --console=plain
     keep_apk app/build/outputs/apk/debug/app-debug.apk
     ;;
   swiftui-ios)

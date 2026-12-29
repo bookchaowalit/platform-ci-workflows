@@ -97,10 +97,10 @@ jobs:
           global-json-file: app/global.json
       - name: Android packages for NativeScript
         if: matrix.kind == 'nativescript' && matrix.platform == 'android'
-        run: (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" > /dev/null
+        run: (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" emulator "system-images;android-34;google_apis;x86_64" > /dev/null
       - name: Newest Xcode for .NET
         if: matrix.kind == 'maui' && matrix.platform == 'ios'
-        run: echo "DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer" >> "$GITHUB_ENV"
+        run: echo "DEVELOPER_DIR=/Applications/Xcode_27.3.app/Contents/Developer" >> "$GITHUB_ENV"
 
       - name: Build
         working-directory: app
@@ -134,15 +134,22 @@ jobs:
           image="system-images;android-35;google_apis;x86_64"
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
           (yes || true) | "$sdk/sdkmanager" "$image" emulator platform-tools > /dev/null
+          # avdmanager and the emulator look in different default folders on these machines.
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd" PATH="$ANDROID_HOME/platform-tools:$PATH" DEVICE=emulator-5554
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$sdk/avdmanager" create avd -n try -k "$image" -d pixel_7
-          export PATH="$ANDROID_HOME/platform-tools:$PATH" DEVICE=emulator-5554
           nohup "$ANDROID_HOME/emulator/emulator" -avd try -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot \
             -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          timeout 300 adb -s "$DEVICE" wait-for-device
+          emulator=$!
           for _ in $(seq 150); do
-            [ "$(adb -s "$DEVICE" shell getprop sys.boot_completed | tr -d '\r')" != 1 ] || break
+            kill -0 "$emulator" || break
+            [ "$(adb -s "$DEVICE" shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" != 1 ] || { up=1 && break; }
             sleep 2
           done
+          [ "${up:-}" = 1 ] || {
+            tail -40 "$RUNNER_TEMP/emulator.log"
+            exit 1
+          }
           kit/mobile-try/try.sh
 
       - name: Open it on an iPhone simulator
