@@ -73,6 +73,11 @@ class CheckTest(unittest.TestCase):
 
 
 class MessageTest(unittest.TestCase):
+    def test_only_https(self):
+        for url in ("file:///etc/hosts", "http://example.com/"):
+            with self.assertRaisesRegex(kit.Stop, "not https"):
+                kit.http(url)
+
     def test_reads_both_stores_errors(self):
         self.assertEqual(kit.message(json.dumps({"errors": [{"detail": "no"}, {"title": "bad"}]}).encode()), "no; bad")
         self.assertEqual(kit.message(b'{"error": {"message": "draft"}}'), "draft")

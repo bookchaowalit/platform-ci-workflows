@@ -18,7 +18,6 @@ import json
 import os
 import plistlib
 import re
-import secrets
 import shutil
 import subprocess
 import sys
@@ -35,11 +34,19 @@ MIN_TARGET_SDK = 36  # Google Play, since 2026-08-31
 MIN_IOS_SDK = 26  # App Store Connect, since 2026-04-28
 
 
+# Only https, and no redirects: a token never goes to another address, and an answer cannot name a local file.
+WEB = urllib.request.OpenerDirector()
+for part in (urllib.request.HTTPSHandler, urllib.request.HTTPErrorProcessor, urllib.request.HTTPDefaultErrorHandler):
+    WEB.add_handler(part())
+
+
 class Stop(Exception):
     """Something the person who runs this has to know or do."""
 
 
 def http(url, token=None, method="GET", data=None, headers=None, timeout=60):
+    if not url.startswith("https://"):
+        raise Stop(f"{url.split(':')[0]} is not https")
     head = dict(headers or {})
     if isinstance(data, dict):
         data = json.dumps(data).encode()
@@ -47,7 +54,7 @@ def http(url, token=None, method="GET", data=None, headers=None, timeout=60):
     if token:
         head["Authorization"] = f"Bearer {token}"
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, data, head, method=method), timeout=timeout) as answer:
+        with WEB.open(urllib.request.Request(url, data, head, method=method), timeout=timeout) as answer:
             raw = answer.read()
     except urllib.error.HTTPError as error:
         raise Stop(f"{method} {url.split('?')[0]}: {error.code} {message(error.read())}") from None
@@ -188,8 +195,7 @@ def check_ios(info: dict, contents: list[str]):
 
 
 def sign_ios(folder: Path, build: str, store: AppStore, work: Path) -> tuple[Path, dict]:
-    from cryptography.hazmat.primitives import hashes
-    from cryptography.hazmat.primitives.serialization import PrivateFormat, pkcs12
+    from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat, pkcs12
 
     run("unzip", "-q", folder / "App.zip", "-d", work / "raw")
     app = next((work / "raw").glob("*.app"))
@@ -215,18 +221,14 @@ def sign_ios(folder: Path, build: str, store: AppStore, work: Path) -> tuple[Pat
     team = profile["TeamIdentifier"][0]
     (work / "rights.plist").write_bytes(plistlib.dumps(rights(profile, asked, team, bundle)))
 
-    # rcodesign reads only the older encryption of these files: the same key again, for the minute it signs.
-    once = secrets.token_hex(24)
-    older = PrivateFormat.PKCS12.encryption_builder().hmac_hash(hashes.SHA1())
-    older = older.key_cert_algorithm(pkcs12.PBES.PBESv1SHA1And3KeyTripleDESCBC).build(once.encode())
-    (work / "key.p12").write_bytes(pkcs12.serialize_key_and_certificates(b"key", private, certificate, None, older))
-    (work / "key.txt").write_text(once)
+    # rcodesign cannot read the newer encryption of the saved file, so it gets the key as it is, in the work folder
+    # that only this user can read, and only while it signs.
+    pem = work / "key.pem"
+    pem.write_bytes(private.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()) + certificate.public_bytes(Encoding.PEM))
     try:
-        run(tool("rcodesign"), "sign", "--p12-file", work / "key.p12", "--p12-password-file", work / "key.txt",
-            "--entitlements-xml-file", work / "rights.plist", app)
+        run(tool("rcodesign"), "sign", "--pem-file", pem, "--entitlements-xml-file", work / "rights.plist", app)
     finally:
-        (work / "key.p12").unlink()
-        (work / "key.txt").unlink()
+        pem.unlink()
     if not (app / "_CodeSignature/CodeResources").exists():
         raise Stop("the signature is missing")
     (work / "Payload").mkdir()
