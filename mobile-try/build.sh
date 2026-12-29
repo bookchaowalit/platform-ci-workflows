@@ -43,6 +43,17 @@ xcode_simulator() { # workspace, scheme
   keep_app "$(find build-ios/Build/Products/Release-iphonesimulator -maxdepth 1 -name '*.app' | head -1)"
 }
 
+# Some lock files keep Expo's own modules inside node_modules/expo, where the native build does not look. Without
+# expo-file-system no font file can be opened, and every icon in the app stays empty.
+expo_modules() {
+  local module
+  for module in expo-file-system expo-keep-awake; do
+    if [ -d "node_modules/expo/node_modules/$module" ] && [ ! -d "node_modules/$module" ]; then
+      cp -R "node_modules/expo/node_modules/$module" "node_modules/$module"
+    fi
+  done
+}
+
 gradle_release() {
   twice ./android/gradlew -p android assembleRelease -PreactNativeArchitectures=arm64-v8a,x86_64 --console=plain
   keep_apk android/app/build/outputs/apk/release/app-release.apk
@@ -64,11 +75,13 @@ case "$KIND-$PLATFORM" in
     ;;
   expo-android)
     npm ci
+    expo_modules
     npx expo prebuild --platform android --no-install
     gradle_release
     ;;
   expo-ios)
     npm ci
+    expo_modules
     npx expo prebuild --platform ios
     workspace=$(find ios -maxdepth 1 -name '*.xcworkspace' | head -1)
     xcode_simulator "$workspace" "$(basename "$workspace" .xcworkspace)"
@@ -130,6 +143,10 @@ case "$KIND-$PLATFORM" in
     keep_apk platforms/android/TrackIt-debug.apk
     ;;
   nativescript-ios)
+    # NativeScript names the iPhone app after the folder, and the name "app" collides with its own bundle folder.
+    copy=$(mktemp -d)/trackit
+    cp -R . "$copy"
+    cd "$copy"
     npm ci
     npm ci --prefix tools/android
     if [ ! -d App_Resources/iOS ]; then
@@ -156,7 +173,8 @@ case "$KIND-$PLATFORM" in
     keep_apk app/build/outputs/apk/debug/app-debug.apk
     ;;
   swiftui-ios)
-    # A Swift package has no app bundle: wrap the same sources in a throwaway Xcode project.
+    # A Swift package has no app bundle: wrap the same sources in a throwaway Xcode project. The target is not
+    # called $NAME, because the package already brings a scheme with that name.
     command -v xcodegen > /dev/null || brew install --quiet xcodegen
     cat > project.yml << YML
 name: $NAME
@@ -165,20 +183,21 @@ options:
 packages:
   Core: {path: .}
 targets:
-  $NAME:
+  ${NAME}App:
     type: application
     platform: iOS
     sources: [Sources/$NAME]
     dependencies:
       - {package: Core, product: ${NAME}Core}
     settings:
+      PRODUCT_NAME: $NAME
       PRODUCT_BUNDLE_IDENTIFIER: $PACKAGE
       GENERATE_INFOPLIST_FILE: YES
       INFOPLIST_KEY_UILaunchScreen_Generation: YES
       SWIFT_VERSION: "5.0"
 YML
     xcodegen generate
-    xcode_simulator "$NAME.xcodeproj/project.xcworkspace" "$NAME"
+    xcode_simulator "$NAME.xcodeproj/project.xcworkspace" "${NAME}App"
     ;;
   *)
     echo "no way to build $KIND for $PLATFORM" >&2

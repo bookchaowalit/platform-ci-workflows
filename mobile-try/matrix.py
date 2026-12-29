@@ -5,6 +5,7 @@ Usage: matrix.py [all|id,id...] [all|android|ios]
 """
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -47,7 +48,7 @@ def matrix(apps: list[dict], wanted: str = "all", platform: str = "all") -> list
 
 def pattern(tab: str) -> str:
     # Flutter reads a tab as "Goals\nTab 1 of 3", React Native as "Goals, tab, 1 of 3".
-    return rf"{tab}(\s*Tab .*|, tab.*)?"
+    return rf"{re.escape(tab)}(\s*Tab .*|, tab.*)?"
 
 
 def flow(app_id: str, tabs: list[str]) -> str:
@@ -57,7 +58,7 @@ def flow(app_id: str, tabs: list[str]) -> str:
         lines += ["- extendedWaitUntil:", "    visible: " + json.dumps(pattern(tabs[-1])), "    timeout: 120000"]
     else:
         lines += ["- waitForAnimationToEnd:", "    timeout: 20000"]
-    lines.append("- takeScreenshot: 0-open")
+    lines += ["- waitForAnimationToEnd:", "    timeout: 5000", "- takeScreenshot: 0-open"]
     for number, tab in enumerate(tabs, 1):
         lines += [
             "- tapOn: " + json.dumps(pattern(tab)),

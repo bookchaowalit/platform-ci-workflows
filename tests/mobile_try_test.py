@@ -45,6 +45,10 @@ class MobileTryTest(unittest.TestCase):
         self.assertEqual(flow.count("tapOn"), 2)
         self.assertIn("takeScreenshot: 2-all-habits", flow)
 
+    def test_a_tab_name_is_matched_literally(self):
+        self.assertTrue(re.fullmatch(kit.pattern("Goals (archived)"), "Goals (archived)"))
+        self.assertTrue(re.fullmatch(kit.pattern("All habits"), "All habits, tab, 2 of 3"))
+
 
 if __name__ == "__main__":
     unittest.main()

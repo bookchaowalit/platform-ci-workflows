@@ -8,7 +8,7 @@ Nothing goes to a store.
 gh workflow run mobile-try.yml -R bookchaowalit/platform-ci-workflows -f apps=goal-tracker,habit-tracker -f platform=all
 ```
 
-Each app gives two artifacts, kept for 14 days:
+Each app gives these artifacts, kept for 14 days:
 
 | Artifact | What is in it |
 |---|---|
