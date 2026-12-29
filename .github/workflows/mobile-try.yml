@@ -13,6 +13,14 @@ on:
         type: choice
         options: [all, android, ios]
         default: all
+      purpose:
+        description: "try: open it on a simulator. store: unsigned files for mobile-store/release.py"
+        type: choice
+        options: [try, store]
+        default: try
+      build:
+        description: "store: the build number (empty: year, month, day and hour)"
+        default: ""
   pull_request:
     paths: [mobile-try/**, .github/workflows/mobile-try.yml]
 
@@ -20,7 +28,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: mobile-try-${{ github.ref }}-${{ inputs.apps }}-${{ inputs.platform }}
+  group: mobile-try-${{ github.ref }}-${{ inputs.apps }}-${{ inputs.platform }}-${{ inputs.purpose }}
   cancel-in-progress: true
 
 jobs:
@@ -30,6 +38,7 @@ jobs:
     outputs:
       matrix: ${{ steps.list.outputs.matrix }}
       maui: ${{ steps.list.outputs.maui }}
+      build: ${{ steps.list.outputs.build }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,12 +47,18 @@ jobs:
         env:
           APPS: ${{ inputs.apps || 'all' }}
           PLATFORM: ${{ inputs.platform || 'all' }}
+          PURPOSE: ${{ inputs.purpose || 'try' }}
+          BUILD: ${{ inputs.build }}
         run: |
+          BUILD=${BUILD:-$(date -u +%y%m%d%H)}
+          [[ "$BUILD" =~ ^[1-9][0-9]{0,8}$ ]] || { echo "::error::the build number is 1 to 9 digits" && exit 1; }
           matrix=$(python3 mobile-try/matrix.py "$APPS" "$PLATFORM")
           maui=$(jq -c '[.include[] | select(.kind == "maui" and .platform == "ios")]' <<< "$matrix")
+          [ "$PURPOSE" = try ] || maui='[]'
           {
             echo "matrix=$matrix"
             echo "maui=$maui"
+            echo "build=$BUILD"
           } >> "$GITHUB_OUTPUT"
 
   app:
@@ -60,6 +75,8 @@ jobs:
       PACKAGE: ${{ matrix.package }}
       NAME: ${{ matrix.name }}
       TABS: ${{ matrix.tabs }}
+      STORE: ${{ inputs.purpose == 'store' && '1' || '' }}
+      BUILD: ${{ needs.list.outputs.build }}
       MAESTRO_VERSION: cli-2.14.0
       MAESTRO_SHA256: 8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500
       MAESTRO_CLI_NO_ANALYTICS: "1"
@@ -117,16 +134,18 @@ jobs:
       - name: Keep the app
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ matrix.id }}-${{ matrix.platform }}
+          name: ${{ matrix.id }}-${{ matrix.platform }}${{ inputs.purpose == 'store' && '-store' || '' }}
           path: |
             ${{ runner.temp }}/try/*.apk
+            ${{ runner.temp }}/try/*.aab
+            ${{ runner.temp }}/try/*.entitlements
             ${{ runner.temp }}/try/*.zip
             ${{ runner.temp }}/try/app-id.txt
           if-no-files-found: error
           retention-days: 14
 
       - name: Install Maestro
-        if: ${{ !(matrix.platform == 'ios' && matrix.kind == 'maui') }}
+        if: ${{ inputs.purpose != 'store' && !(matrix.platform == 'ios' && matrix.kind == 'maui') }}
         run: |
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/maestro.zip" \
             "https://github.com/mobile-dev-inc/maestro/releases/download/$MAESTRO_VERSION/maestro.zip"
@@ -134,7 +153,7 @@ jobs:
           unzip -q "$RUNNER_TEMP/maestro.zip" -d "$RUNNER_TEMP"
 
       - name: Open it on an Android emulator
-        if: matrix.platform == 'android'
+        if: matrix.platform == 'android' && inputs.purpose != 'store'
         run: |
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           image="system-images;android-35;google_apis;x86_64"
@@ -159,7 +178,7 @@ jobs:
           kit/mobile-try/try.sh
 
       - name: Open it on an iPhone simulator
-        if: matrix.platform == 'ios' && matrix.kind != 'maui'
+        if: matrix.platform == 'ios' && matrix.kind != 'maui' && inputs.purpose != 'store'
         run: |
           DEVICE=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
           export DEVICE
@@ -167,7 +186,7 @@ jobs:
           kit/mobile-try/try.sh
 
       - name: Keep the pictures
-        if: always() && !(matrix.platform == 'ios' && matrix.kind == 'maui')
+        if: always() && inputs.purpose != 'store' && !(matrix.platform == 'ios' && matrix.kind == 'maui')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.id }}-${{ matrix.platform }}-screens

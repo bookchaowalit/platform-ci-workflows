@@ -4,13 +4,17 @@
 # Leaves app.apk (phones and emulator) and app-phone.apk (real phones only) in $OUT, or App.app for the iPhone
 # simulator. Missing native projects are generated here and thrown away with the checkout; the app's own
 # repository is not changed.
+#
+# With STORE=1 it leaves what a store takes instead, not signed: app.aab, or App.app for a real iPhone and the
+# project's App.entitlements. BUILD is then the build number. mobile-store/release.py signs and uploads them.
 set -euo pipefail
 
 : "${KIND:?}" "${PLATFORM:?}" "${OUT:?}"
 PACKAGE="${PACKAGE:-}"
 NAME="${NAME:-}"
+STORE="${STORE:-}"
+export BUILD="${BUILD:-1}" CI=1
 mkdir -p "$OUT"
-export CI=1
 
 # A key made for this run only: enough to install a test build, useless for a store.
 KEYSTORE="$OUT/test.keystore"
@@ -31,12 +35,20 @@ twice() {
 }
 
 keep_apk() { cp "$1" "$OUT/app.apk"; }
+keep_aab() { cp "$1" "$OUT/app.aab"; }
+set_version_code() { perl -pi -e 's/(versionCode\s*=?\s*)\d+/$1$ENV{BUILD}/' "$1"; }
 keep_app() {
   rm -rf "$OUT/App.app"
   ditto "$1" "$OUT/App.app"
 }
 
-xcode_simulator() { # workspace, scheme
+xcode_app() { # workspace, scheme
+  if [ -n "$STORE" ]; then
+    xcodebuild -workspace "$1" -scheme "$2" -configuration Release -sdk iphoneos \
+      -destination 'generic/platform=iOS' -derivedDataPath build-ios CODE_SIGNING_ALLOWED=NO -quiet
+    keep_app "$(find build-ios/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -1)"
+    return
+  fi
   xcodebuild -workspace "$1" -scheme "$2" -configuration Release -sdk iphonesimulator \
     -destination 'generic/platform=iOS Simulator' -derivedDataPath build-ios \
     ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO -quiet
@@ -55,6 +67,12 @@ expo_modules() {
 }
 
 gradle_release() {
+  if [ -n "$STORE" ]; then
+    set_version_code android/app/build.gradle
+    twice ./android/gradlew -p android bundleRelease -PreactNativeArchitectures=armeabi-v7a,arm64-v8a --console=plain
+    keep_aab android/app/build/outputs/bundle/release/app-release.aab
+    return
+  fi
   twice ./android/gradlew -p android assembleRelease -PreactNativeArchitectures=arm64-v8a,x86_64 --console=plain
   keep_apk android/app/build/outputs/apk/release/app-release.apk
 }
@@ -65,14 +83,24 @@ case "$KIND-$PLATFORM" in
     [ -d android ] || flutter create --platforms android --org com.bookchaowalit .
     printf 'storeFile=%s\nstorePassword=android\nkeyPassword=android\nkeyAlias=test\n' "$KEYSTORE" > android/key.properties
     flutter pub get --enforce-lockfile
-    twice flutter build apk --release --target-platform android-arm64,android-x64
-    keep_apk build/app/outputs/flutter-apk/app-release.apk
+    if [ -n "$STORE" ]; then
+      twice flutter build appbundle --release --build-number "$BUILD"
+      keep_aab build/app/outputs/bundle/release/app-release.aab
+    else
+      twice flutter build apk --release --target-platform android-arm64,android-x64
+      keep_apk build/app/outputs/flutter-apk/app-release.apk
+    fi
     ;;
   flutter-ios)
     flutter pub get --enforce-lockfile
     [ -d ios ] || flutter create --platforms ios --org com.bookchaowalit .
-    flutter build ios --simulator --debug
-    keep_app build/ios/iphonesimulator/Runner.app
+    if [ -n "$STORE" ]; then
+      flutter build ios --release --no-codesign --build-number "$BUILD"
+      keep_app build/ios/iphoneos/Runner.app
+    else
+      flutter build ios --simulator --debug
+      keep_app build/ios/iphonesimulator/Runner.app
+    fi
     ;;
   expo-android)
     npm ci
@@ -85,7 +113,7 @@ case "$KIND-$PLATFORM" in
     expo_modules
     npx expo prebuild --platform ios
     workspace=$(find ios -maxdepth 1 -name '*.xcworkspace' | head -1)
-    xcode_simulator "$workspace" "$(basename "$workspace" .xcworkspace)"
+    xcode_app "$workspace" "$(basename "$workspace" .xcworkspace)"
     ;;
   react-native-android | react-native-ios)
     npm ci
@@ -121,7 +149,7 @@ case "$KIND-$PLATFORM" in
         done
       fi
       (cd ios && pod install)
-      xcode_simulator "ios/$name.xcworkspace" "$name"
+      xcode_app "ios/$name.xcworkspace" "$name"
     fi
     ;;
   capacitor-android | capacitor-ios)
@@ -131,10 +159,14 @@ case "$KIND-$PLATFORM" in
     ls capacitor.config.* > /dev/null 2>&1 || npx cap init "$NAME" "$PACKAGE" --web-dir dist
     if [ -d "$PLATFORM" ]; then npx cap sync "$PLATFORM"; else npx cap add "$PLATFORM"; fi
     if [ "$PLATFORM" = android ]; then
-      twice ./android/gradlew -p android assembleDebug --console=plain
-      keep_apk android/app/build/outputs/apk/debug/app-debug.apk
+      if [ -n "$STORE" ]; then
+        gradle_release
+      else
+        twice ./android/gradlew -p android assembleDebug --console=plain
+        keep_apk android/app/build/outputs/apk/debug/app-debug.apk
+      fi
     else
-      xcode_simulator ios/App/App.xcworkspace App
+      xcode_app ios/App/App.xcworkspace App
     fi
     ;;
   nativescript-android)
@@ -142,8 +174,16 @@ case "$KIND-$PLATFORM" in
     npm ci --prefix tools/android
     mkdir -p "$HOME/.gradle/init.d"
     cp tools/android/ci-maven-central.init.gradle "$HOME/.gradle/init.d/trackit-maven-central.gradle"
-    twice npm run build:android:debug
-    keep_apk platforms/android/TrackIt-debug.apk
+    if [ -n "$STORE" ]; then
+      make_key
+      set_version_code App_Resources/Android/app.gradle
+      twice node tools/android/node_modules/nativescript/bin/tns build android --release --aab --no-hmr \
+        --key-store-path "$KEYSTORE" --key-store-password android --key-store-alias test \
+        --key-store-alias-password android --copy-to "$OUT/app.aab"
+    else
+      twice npm run build:android:debug
+      keep_apk platforms/android/TrackIt-debug.apk
+    fi
     ;;
   nativescript-ios)
     # NativeScript names the iPhone app after the folder, and the name "app" collides with its own bundle folder.
@@ -158,22 +198,47 @@ case "$KIND-$PLATFORM" in
       tar -xzf "$template"/*.tgz -C "$template"
       cp -R "$template/package/App_Resources/iOS" App_Resources/iOS
     fi
-    twice node tools/android/node_modules/nativescript/bin/tns build ios --no-hmr
-    keep_app "$(find platforms/ios/build -maxdepth 2 -name '*.app' | head -1)"
+    if [ -n "$STORE" ]; then
+      twice node tools/android/node_modules/nativescript/bin/tns prepare ios --release --no-hmr
+      workspace=$(find platforms/ios -maxdepth 1 -name '*.xcworkspace' | head -1)
+      xcode_app "${workspace:-platforms/ios/trackit.xcodeproj/project.xcworkspace}" trackit
+    else
+      twice node tools/android/node_modules/nativescript/bin/tns build ios --no-hmr
+      keep_app "$(find platforms/ios/build -maxdepth 2 -name '*.app' | head -1)"
+    fi
     ;;
   maui-android)
     dotnet workload install maui-android
-    dotnet publish TimeTracker.csproj -f net11.0-android -c Release -p:AndroidPackageFormat=apk
-    keep_apk "$(find bin -name '*-Signed.apk' | head -1)"
+    if [ -n "$STORE" ]; then
+      dotnet publish TimeTracker.csproj -f net11.0-android -c Release -p:AndroidPackageFormat=aab \
+        -p:ApplicationVersion="$BUILD"
+      keep_aab "$(find bin -name '*-Signed.aab' | head -1)"
+    else
+      dotnet publish TimeTracker.csproj -f net11.0-android -c Release -p:AndroidPackageFormat=apk
+      keep_apk "$(find bin -name '*-Signed.apk' | head -1)"
+    fi
     ;;
   maui-ios)
-    dotnet workload install maui-ios
-    dotnet build TimeTracker.csproj --configuration Debug -p:MauiIosSimulatorCheck=true
-    keep_app "$(find bin -name '*.app' -path '*iossimulator-arm64*' | head -1)"
+    if [ -n "$STORE" ]; then
+      dotnet workload install maui-ios maui-android
+      dotnet build TimeTracker.csproj -f net11.0-ios -c Release -r ios-arm64 -p:EnableCodeSigning=false \
+        -p:ApplicationVersion="$BUILD"
+      keep_app "$(find bin -name '*.app' -path '*ios-arm64*' | head -1)"
+    else
+      dotnet workload install maui-ios
+      dotnet build TimeTracker.csproj --configuration Debug -p:MauiIosSimulatorCheck=true
+      keep_app "$(find bin -name '*.app' -path '*iossimulator-arm64*' | head -1)"
+    fi
     ;;
   compose-android)
-    twice ./gradlew :app:assembleDebug --console=plain
-    keep_apk app/build/outputs/apk/debug/app-debug.apk
+    if [ -n "$STORE" ]; then
+      set_version_code app/build.gradle.kts
+      twice ./gradlew :app:bundleRelease --console=plain
+      keep_aab app/build/outputs/bundle/release/app-release.aab
+    else
+      twice ./gradlew :app:assembleDebug --console=plain
+      keep_apk app/build/outputs/apk/debug/app-debug.apk
+    fi
     ;;
   swiftui-ios)
     # A Swift package has no app bundle: wrap the same sources in a throwaway Xcode project. The target is not
@@ -200,7 +265,7 @@ targets:
       SWIFT_VERSION: "5.0"
 YML
     xcodegen generate
-    xcode_simulator "$NAME.xcodeproj/project.xcworkspace" "${NAME}App"
+    xcode_app "$NAME.xcodeproj/project.xcworkspace" "${NAME}App"
     ;;
   *)
     echo "no way to build $KIND for $PLATFORM" >&2
@@ -208,6 +273,16 @@ YML
     ;;
 esac
 
+if [ -n "$STORE" ] && [ "$PLATFORM" = android ]; then
+  rm -f "$KEYSTORE"
+  test -s "$OUT/app.aab"
+  exit 0
+fi
+if [ -n "$STORE" ]; then
+  rights=$(find . -name '*.entitlements' -not -path '*/Pods/*' -not -path '*/node_modules/*' -not -path '*/build*' -not -path '*/macos/*' \
+    -not -name '*Debug*' | head -1)
+  [ -z "$rights" ] || cp "$rights" "$OUT/App.entitlements"
+fi
 if [ "$PLATFORM" = android ]; then
   tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
   make_key
