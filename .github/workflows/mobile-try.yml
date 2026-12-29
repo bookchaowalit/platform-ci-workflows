@@ -29,6 +29,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.list.outputs.matrix }}
+      maui: ${{ steps.list.outputs.maui }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,7 +40,11 @@ jobs:
           PLATFORM: ${{ inputs.platform || 'all' }}
         run: |
           matrix=$(python3 mobile-try/matrix.py "$APPS" "$PLATFORM")
-          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          maui=$(jq -c '[.include[] | select(.kind == "maui" and .platform == "ios")]' <<< "$matrix")
+          {
+            echo "matrix=$matrix"
+            echo "maui=$maui"
+          } >> "$GITHUB_OUTPUT"
 
   app:
     name: ${{ matrix.id }} (${{ matrix.platform }})
@@ -121,6 +126,7 @@ jobs:
           retention-days: 14
 
       - name: Install Maestro
+        if: ${{ !(matrix.platform == 'ios' && matrix.kind == 'maui') }}
         run: |
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/maestro.zip" \
             "https://github.com/mobile-dev-inc/maestro/releases/download/$MAESTRO_VERSION/maestro.zip"
@@ -153,7 +159,71 @@ jobs:
           kit/mobile-try/try.sh
 
       - name: Open it on an iPhone simulator
-        if: matrix.platform == 'ios'
+        if: matrix.platform == 'ios' && matrix.kind != 'maui'
+        run: |
+          DEVICE=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
+          export DEVICE
+          xcrun simctl bootstatus "$DEVICE" -b > /dev/null
+          kit/mobile-try/try.sh
+
+      - name: Keep the pictures
+        if: always() && !(matrix.platform == 'ios' && matrix.kind == 'maui')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.id }}-${{ matrix.platform }}-screens
+          path: ${{ runner.temp }}/try/screens
+          if-no-files-found: warn
+          retention-days: 14
+
+  # .NET needs Xcode 27 to build, and the hosted Mac that has it freezes when its simulator starts (twice on
+  # 2026-12-29): those apps are opened on the same Mac as the others.
+  maui-iphone:
+    name: ${{ matrix.id }} (ios, opened)
+    needs: [list, app]
+    if: ${{ !cancelled() && needs.list.outputs.maui != '[]' && needs.list.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.list.outputs.maui) }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      PLATFORM: ios
+      TABS: ${{ matrix.tabs }}
+      MAESTRO_VERSION: cli-2.14.0
+      MAESTRO_SHA256: 8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500
+      MAESTRO_CLI_NO_ANALYTICS: "1"
+      # The first start of the test driver on a fresh hosted Mac takes longer than Maestro's own limit.
+      MAESTRO_DRIVER_STARTUP_TIMEOUT: "900000"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: kit
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ matrix.id }}-ios
+          path: ${{ runner.temp }}/try
+      - name: Paths
+        run: |
+          ditto -x -k "$RUNNER_TEMP/try/App.zip" "$RUNNER_TEMP/try"
+          {
+            echo "OUT=$RUNNER_TEMP/try"
+            echo "MAESTRO=$RUNNER_TEMP/maestro/bin/maestro"
+          } >> "$GITHUB_ENV"
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install Maestro
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/maestro.zip" \
+            "https://github.com/mobile-dev-inc/maestro/releases/download/$MAESTRO_VERSION/maestro.zip"
+          echo "$MAESTRO_SHA256  $RUNNER_TEMP/maestro.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/maestro.zip" -d "$RUNNER_TEMP"
+
+      - name: Open it on an iPhone simulator
         run: |
           DEVICE=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
           export DEVICE
@@ -164,7 +234,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ matrix.id }}-${{ matrix.platform }}-screens
+          name: ${{ matrix.id }}-ios-screens
           path: ${{ runner.temp }}/try/screens
           if-no-files-found: warn
           retention-days: 14
