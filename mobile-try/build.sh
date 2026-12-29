@@ -7,7 +7,7 @@
 #
 # With STORE=1 it leaves what a store takes instead, not signed: app.aab, or App.app for a real iPhone and the
 # project's App.entitlements. BUILD is then the build number. mobile-store/release.py signs and uploads them.
-# ICON is a picture for an iPhone project that is generated here and has none (icons/<id>.png).
+# ICON is a picture for an iPhone project that is generated here and would get its framework's logo (icons/<id>.png).
 set -euo pipefail
 
 : "${KIND:?}" "${PLATFORM:?}" "${OUT:?}"
@@ -46,6 +46,7 @@ keep_app() {
 # One picture is enough: Xcode makes the other sizes.
 ios_icon() { # the .appiconset folder
   [ -n "${ICON:-}" ] || return 0
+  rm -rf "$1"
   mkdir -p "$1"
   cp "$ICON" "$1/icon.png"
   echo '{"images":[{"filename":"icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}' > "$1/Contents.json"
@@ -111,6 +112,7 @@ case "$KIND-$PLATFORM" in
   flutter-ios)
     flutter pub get --enforce-lockfile
     [ -d ios ] || flutter create --platforms ios --org com.bookchaowalit .
+    ios_icon ios/Runner/Assets.xcassets/AppIcon.appiconset
     if [ -n "$STORE" ]; then
       flutter build ios --release --no-codesign --build-number "$BUILD"
       keep_app build/ios/iphoneos/Runner.app
@@ -130,6 +132,7 @@ case "$KIND-$PLATFORM" in
     expo_modules
     npx expo prebuild --platform ios
     workspace=$(find ios -maxdepth 1 -name '*.xcworkspace' | head -1)
+    ios_icon "ios/$(basename "$workspace" .xcworkspace)/Images.xcassets/AppIcon.appiconset"
     xcode_app "$workspace" "$(basename "$workspace" .xcworkspace)"
     ;;
   react-native-android | react-native-ios)
@@ -184,6 +187,7 @@ case "$KIND-$PLATFORM" in
         keep_apk android/app/build/outputs/apk/debug/app-debug.apk
       fi
     else
+      ios_icon ios/App/App/Assets.xcassets/AppIcon.appiconset
       xcode_app ios/App/App.xcworkspace App
     fi
     ;;
@@ -216,6 +220,7 @@ case "$KIND-$PLATFORM" in
       tar -xzf "$template"/*.tgz -C "$template"
       cp -R "$template/package/App_Resources/iOS" App_Resources/iOS
     fi
+    ios_icon App_Resources/iOS/Assets.xcassets/AppIcon.appiconset
     if [ -n "$STORE" ]; then
       twice node tools/android/node_modules/nativescript/bin/tns prepare ios --release --no-hmr
       workspace=$(find platforms/ios -maxdepth 1 -name '*.xcworkspace' | head -1)
@@ -308,6 +313,10 @@ if [ -n "$STORE" ]; then
   rm -f "$OUT/App.entitlements"
   rights=$(find . -name '*.entitlements' -not -path '*/Pods/*' -not -path '*/node_modules/*' -not -path '*/build*' -not -path '*/macos/*' \
     -not -name '*Debug*')
+  # The sandbox is a right of Mac apps: such a file belongs to the framework's Mac half.
+  rights=$(while IFS= read -r file; do
+    [ -z "$file" ] || grep -q com.apple.security.app-sandbox "$file" || echo "$file"
+  done <<< "$rights")
   if [ "$(grep -c . <<< "$rights")" -gt 1 ]; then
     printf 'more than one entitlements file, choose the one of the app in build.sh:\n%s\n' "$rights" >&2
     exit 1
