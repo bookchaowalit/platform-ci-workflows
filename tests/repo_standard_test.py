@@ -18,6 +18,9 @@ class Standard(unittest.TestCase):
     def setUp(self):
         real, rs.formats = rs.formats, lambda uses: SHA in uses
         self.addCleanup(setattr, rs, "formats", real)
+        self.locked = []  # stands in for npm and pnpm, which need the registry
+        self.addCleanup(setattr, rs, "update_lockfile", rs.update_lockfile)
+        rs.update_lockfile = self.lock
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = pathlib.Path(tmp.name)
@@ -33,10 +36,12 @@ class Standard(unittest.TestCase):
         self.write({".github/workflows/ci.yml": "name: CI\njobs:\n" + "".join(
             f"  j{i}:\n" + USES.format(name) + extra for i, (name, extra) in enumerate(calls))})
 
+    def lock(self, folder, pm):
+        self.locked.append((folder, pm))
+        if (folder / "package-lock.json").exists():
+            (folder / "package-lock.json").write_text(json.dumps({"packages": {"": rs.package(folder)}}))
+
     def gaps(self):
-        lock = self.root / "package-lock.json"
-        if lock.exists():  # what `npm install` does after apply
-            lock.write_text(json.dumps({"packages": {"": rs.package(self.root)}}))
         subprocess.run(["git", "-C", str(self.root), "add", "-A"], check=True)
         return rs.check(self.root)
 
@@ -61,6 +66,7 @@ class Standard(unittest.TestCase):
         before = {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file() and ".git/" not in str(p)}
         rs.apply(self.root, "v9.9.9", SHA)
         self.assertEqual(before, {p: p.read_bytes() for p in before})
+        self.assertEqual(self.locked, [(self.root, "npm")])  # only when a dependency was added
 
     def test_a_project_without_a_linter_gets_biome(self):
         self.ci(("ci-node", ""), ("security", ""))
@@ -82,7 +88,7 @@ class Standard(unittest.TestCase):
         self.assertIn('    "src/a.py",\n', (self.root / "pyproject.toml").read_text())
         self.assertNotIn("scripts", rs.package(self.root))  # Railway config only: not a Node project
         guide = (self.root / "AGENTS.md").read_text()
-        self.assertIn("uvx ruff@0.17.1 format .", guide)
+        self.assertIn("uvx ruff@0.17.1 format --check .", guide)
         self.assertIn("Python 3.12", guide)
 
     def test_an_environment_file_in_git_and_a_stale_lockfile_are_named(self):
@@ -90,6 +96,7 @@ class Standard(unittest.TestCase):
         self.write({"README.md": "x\n", ".env.production": "", ".env.example": "", "package.json": {"devDependencies": {"vitest": "5"}},
                     "package-lock.json": {"packages": {"": {"devDependencies": {"vitest": "5"}}}}})
         rs.apply(self.root)
+        self.write({"package-lock.json": {"packages": {"": {"devDependencies": {"vitest": "5"}}}}})  # someone's old one
         subprocess.run(["git", "-C", str(self.root), "add", "-Af"], check=True)
         self.assertEqual(rs.check(self.root), [".env.production is in Git", "the pinned ci-node does not check the format",
                                                "the lockfile is behind package.json"])
@@ -144,6 +151,45 @@ class Standard(unittest.TestCase):
         self.assertEqual([(e["folder"], e["python"], e["test"]) for e in rs.commands(self.root)],
                          [("sources/fx", "3.13", "fx-data check"), ("sources/defi", "3.13", "defi-data check")])
         self.assertNotIn("matrix", rs.guide(self.root))
+
+    def test_include_and_exclude_decide_which_projects_a_matrix_has(self):
+        uses = "    uses: bookchaowalit/platform-ci-workflows/.github/workflows/ci-python.yml@" + "a" * 40
+        with_ = "\n    with:\n      working-directory: ./${{ matrix.d }}\n"
+        self.write({".github/workflows/a.yml": "jobs:\n  a:\n    strategy: {matrix: {include: [{d: one}, {d: two}]}}\n" + uses + with_,
+                    ".github/workflows/b.yml": "jobs:\n  b:\n    strategy: {matrix: {d: [three, gone], exclude: [{d: gone}]}}\n" + uses + with_})
+        self.assertEqual([d for d, _ in rs.python_folders(self.root)], ["one", "two", "three"])
+
+    def test_a_folder_spelled_with_a_dot_finds_its_lockfile(self):
+        self.ci(("ci-node", "    with:\n      working-directory: ./web\n"), ("security", ""))
+        self.write({"README.md": "x\n", "web/package.json": {"devDependencies": {"vitest": "5"}}, "web/package-lock.json": {}})
+        rs.apply(self.root)
+        self.assertNotIn("web: no lockfile", self.gaps())
+
+    def test_nothing_outside_the_checkout_is_written(self):
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        other = pathlib.Path(outside.name)
+        (other / "package.json").write_text('{"scripts": {"test": "x"}}')
+        (self.root / "link").symlink_to(other)
+        for folder in (str(other), "../" + other.name, "link"):
+            self.ci(("ci-node", f"    with:\n      working-directory: {folder}\n"))
+            with self.assertRaises(SystemExit):
+                rs.apply(self.root)
+        (self.root / ".github/workflows/ci.yml").unlink()
+        (self.root / "CLAUDE.md").symlink_to(other / "CLAUDE.md")
+        with self.assertRaises(SystemExit):
+            rs.apply(self.root)
+        self.assertEqual([p.name for p in other.iterdir()], ["package.json"])
+
+    def test_commands_follow_the_inputs_of_ci(self):
+        self.ci(("ci-node", '    with:\n      lint-command: make lint\n      test-command: ""\n      build-command: make build\n'),
+                ("ci-python", "    with:\n      working-directory: api\n"))
+        self.write({"package.json": {"scripts": {"test": "x", "format:check": "x"}}, "tsconfig.json": {},
+                    "api/pyproject.toml": "[tool.mypy]\n"})
+        node, python = rs.commands(self.root)
+        self.assertEqual([node.get(k) for k in ("format:check", "lint", "typecheck", "test", "build")],
+                         ["npm run format:check", "make lint", "npm exec --no -- tsc --noEmit", None, "make build"])
+        self.assertEqual(python["typecheck"], "uv run --no-sync --with mypy==2.4.0 mypy .")
 
     def test_an_unpinned_call_is_named(self):
         self.write({"README.md": "x\n", ".github/workflows/ci.yml":

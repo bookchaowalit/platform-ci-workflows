@@ -6,8 +6,9 @@
                                                   write the shared files, scripts and CI settings
   repo_standard.py commands <checkout>            the commands to work with, per folder, as JSON (AGENTS.md shows them)
 
-`apply` only edits files: it installs nothing, formats nothing and commits nothing. --skip names files that
-open pull requests change; they stay out of the formatter until those are merged.
+`apply` only edits files: it installs nothing, formats nothing and commits nothing. Where it adds a formatter
+or linter to package.json it has npm or pnpm update the lockfile (no packages installed, no scripts run).
+--skip names files that open pull requests change; they stay out of the formatter until those are merged.
 Needs PyYAML. What a repository is made of is read from its own CI: the ci-node and ci-python jobs.
 """
 
@@ -16,6 +17,7 @@ from __future__ import annotations
 import argparse
 import itertools
 import json
+import os
 import re
 import subprocess
 import sys
@@ -26,6 +28,8 @@ import yaml
 HERE = Path(__file__).resolve().parent.parent / "standard"
 PRETTIER = "3.10.3"
 BIOME = "2.6.12"
+MYPY = "2.4.0"  # the versions ci-python falls back to
+PYRIGHT = "1.1.414"
 CODE = "ts,tsx,js,jsx,mjs,cjs,mts,cts"  # not CSS: tests read some style sheets as text
 PRETTIER_GLOB = f'"**/*.{{{CODE}}}"'
 SKIP_HEAD = "# Changed by an open pull request when the formatter came in; remove a line once its file is formatted."
@@ -60,6 +64,24 @@ def env_file(name: str) -> bool:
     return bool(re.fullmatch(r"\.env(\..+)?", base)) and not re.search(r"example|sample|template|dist$", base)
 
 
+def inside(root: Path, path: Path) -> Path:
+    """`path`, unless it (or a symlink on the way) leads out of the checkout."""
+    if not path.resolve().is_relative_to(root.resolve()):
+        raise SystemExit(f"{path}: leads out of the checkout")
+    return path
+
+
+def write(root: Path, path: Path, text: str) -> None:
+    inside(root, path).write_text(text)
+
+
+def project(root: Path, inputs: dict) -> str:
+    """A job's working directory, spelled the way Git spells paths."""
+    d = os.path.normpath(str(inputs.get("working-directory") or "."))
+    inside(root, root / d)
+    return d
+
+
 def workflows(root: Path) -> list[Path]:
     return sorted(p for p in (root / ".github" / "workflows").glob("*.y*ml"))
 
@@ -71,8 +93,10 @@ def matrix_runs(job: dict) -> list[dict]:
         return [inputs]
     axes = {k: v for k, v in matrix.items() if isinstance(v, list) and k not in ("include", "exclude")}
     runs = [dict(zip(axes, combo, strict=True)) for combo in itertools.product(*axes.values())] if axes else []
+    runs = [r for r in runs if not any(all(r.get(k) == v for k, v in x.items()) for x in matrix.get("exclude") or [])]
+    original = list(runs)  # `include` extends these only, never a run another `include` added
     for extra in matrix.get("include") or []:
-        same = [r for r in runs if all(r[k] == v for k, v in extra.items() if k in axes)]
+        same = [r for r in original if all(r[k] == v for k, v in extra.items() if k in axes)]
         for r in same:
             r.update(extra)
         if not same:
@@ -127,8 +151,8 @@ def node_folders(root: Path) -> list[tuple[str, dict]]:
     out: dict[str, dict] = {}
     for name, inputs in jobs(root):
         if name == "ci-node":
-            d = str(inputs.get("working-directory", "."))
-            out.setdefault(d, {"working-directory": d, **inputs})
+            d = project(root, inputs)
+            out.setdefault(d, {**inputs, "working-directory": d})
     out.setdefault(".", {})  # empty: CI does not run it as a Node project
     return [(d, i) for d, i in out.items() if is_app(package(root / d))]
 
@@ -148,10 +172,10 @@ def release(inputs: dict) -> tuple[int, ...]:
 def python_folders(root: Path) -> list[tuple[str, dict]]:
     out: dict[str, dict] = {}
     for name, inputs in jobs(root):
-        d = str(inputs.get("working-directory", "."))
         # Several jobs may share a folder: the one that lints is the one that decides about formatting.
         if name != "ci-python":
             continue
+        d = project(root, inputs)
         if d not in out or (out[d].get("lint-command") == "" != inputs.get("lint-command")):
             out[d] = inputs
         elif (out[d].get("lint-command") == "") == (inputs.get("lint-command") == "") and release(inputs) > release(out[d]):
@@ -177,8 +201,35 @@ def ruff_config(root: Path, folder: Path) -> Path | None:
     return None
 
 
+def node_steps(folder: Path, inputs: dict, scripts: dict, pm: str) -> dict:
+    """What ci-node runs for these inputs, step by step."""
+    run = "npm run " if pm == "npm" else pm + " "
+    script = lambda name: run + name if name in scripts else ""  # noqa: E731
+    exe = "npm exec --no -- " if pm == "npm" else pm + " exec "
+    biome = any((folder / f).exists() for f in ("biome.json", "biome.jsonc"))
+    auto = {
+        "format:check": ("format-command", script("format:check")),
+        "lint": ("lint-command", f"{exe}biome ci ." if biome else script("lint")),
+        "typecheck": ("typecheck-command", script("typecheck") or (f"{exe}tsc --noEmit" if (folder / "tsconfig.json").exists() else "")),
+        "test": ("test-command", script("test")),
+    }
+    steps = {k: fallback if inputs.get(key, "auto") == "auto" else inputs[key] for k, (key, fallback) in auto.items()}
+    return {**steps, "build": inputs.get("build-command") or script("build")}
+
+
+def typecheck(folder: Path) -> str:
+    """The type checker ci-python picks on its own."""
+    config = folder / "pyproject.toml"
+    text = config.read_text() if config.exists() else ""
+    if re.search(r"^\[tool\.mypy\]", text, re.M) or (folder / "mypy.ini").exists() or (folder / ".mypy.ini").exists():
+        return f"uv run --no-sync --with mypy=={MYPY} mypy ."
+    if re.search(r"^\[tool\.pyright\]", text, re.M) or (folder / "pyrightconfig.json").exists():
+        return f"uv run --no-sync --with pyright=={PYRIGHT} pyright"
+    return ""
+
+
 def commands(root: Path) -> list[dict]:
-    """What a person runs in each folder: the package scripts, and for Python what the CI inputs say."""
+    """What a person runs in each folder: the package scripts, and what the CI inputs say."""
     out = []
     for d, inputs in node_folders(root):
         pkg, pm = package(root / d), manager(root / d)
@@ -186,7 +237,8 @@ def commands(root: Path) -> list[dict]:
         install = {"npm": "npm ci", "pnpm": "pnpm install --frozen-lockfile", "yarn": "yarn install --immutable"}[pm]
         run = "npm run " if pm == "npm" else pm + " "
         out.append({"folder": d, "kind": "node", "node": node_version(root, inputs), "install": install,
-                    **{k: run + k for k in ("dev", "format", "check") if k in scripts}})
+                    **{k: run + k for k in ("dev", "format", "check") if k in scripts},
+                    **node_steps(root / d, inputs, scripts, pm)})
     for d, inputs in python_folders(root):
         folder = root / d
         install = inputs.get("install-command", "auto")
@@ -199,9 +251,11 @@ def commands(root: Path) -> list[dict]:
         if inputs.get("lint-command", "auto") == "auto":
             entry["lint"] = "uvx ruff@0.17.1 check ."
             if inputs.get("format-check", True):
-                entry["format"] = "uvx ruff@0.17.1 format ."
+                entry["format:check"] = "uvx ruff@0.17.1 format --check ."
         elif inputs["lint-command"]:
             entry["lint"] = inputs["lint-command"]
+        types = inputs.get("typecheck-command", "auto")
+        entry["typecheck"] = typecheck(folder) if types == "auto" else types
         test = inputs.get("test-command", "auto")
         entry["test"] = "uv run --no-sync python -m pytest -q" if test == "auto" else test
         out.append(entry)
@@ -255,10 +309,24 @@ def check(root: Path) -> list[str]:
     return gaps
 
 
-def add_scripts(folder: Path, lint: str, pm: str) -> None:
+def update_lockfile(folder: Path, pm: str) -> None:
+    """CI installs exactly what is locked, so the lockfile has to follow package.json."""
+    lock, command = {"npm": ("package-lock.json", ["npm", "install", "--package-lock-only", "--ignore-scripts"]),
+                     "pnpm": ("pnpm-lock.yaml", ["pnpm", "install", "--lockfile-only", "--ignore-scripts", "--ignore-pnpmfile"]),
+                     "yarn": ("yarn.lock", [])}[pm]
+    if not (folder / lock).exists():
+        return  # `check` names a missing lockfile
+    if not command:
+        print(f"{folder}: run `yarn install` to update yarn.lock", file=sys.stderr)
+        return
+    subprocess.run(command, cwd=folder, check=True)
+
+
+def add_scripts(root: Path, folder: Path, lint: str, pm: str) -> None:
     path = folder / "package.json"
     text = path.read_text()
     pkg = json.loads(text)
+    before = deps(pkg)
     s = pkg.setdefault("scripts", {})
     dev = pkg.setdefault("devDependencies", {})
     run = "npm run " if pm == "npm" else pm + " "
@@ -283,7 +351,11 @@ def add_scripts(folder: Path, lint: str, pm: str) -> None:
         s["check"] = f"{run}format:check && {s['check']}"
     pkg["devDependencies"] = dict(sorted(dev.items()))
     indent = re.search(r"^([ \t]+)\"", text, re.M)
-    path.write_text(json.dumps(pkg, indent=indent[1] if indent else 2, ensure_ascii=False) + "\n")
+    write(root, path, json.dumps(pkg, indent=indent[1] if indent else 2, ensure_ascii=False) + "\n")
+    if deps(pkg) != before:
+        for lock in ("package-lock.json", "pnpm-lock.yaml"):
+            inside(root, folder / lock)
+        update_lockfile(folder, pm)
 
 
 def ci_steps(root: Path) -> list[str]:
@@ -309,7 +381,8 @@ def guide(root: Path) -> str:
         name = "Node " + e["node"] if e["kind"] == "node" else "Python " + e["python"]
         body = "\n".join(e[k] + f"  # {t}" if "\n" not in e[k] else e[k] for k, t in
                          (("install", "install"), ("dev", "run it locally"), ("format", "format the code"),
-                          ("lint", "lint"), ("test", "test"), ("check", "all of the checks, before every push")) if k in e)
+                          ("format:check", "check the format"), ("lint", "lint"), ("typecheck", "check the types"),
+                          ("test", "test"), ("build", "build"), ("check", "all of the checks, before every push")) if k in e)
         rows.append(f"{name}{where}:\n\n```bash\n{body}\n```\n")
     own = ci_steps(root)
     if own:
@@ -360,7 +433,7 @@ def edit_ci(root: Path, release: str, sha: str) -> None:
             text = re.sub(rf"(platform-ci-workflows/\.github/workflows/(?:{'|'.join(BUMP)})\.yml@)[0-9a-f]{{40}}([\"']?)([ \t]*#[ \t]*v[\d.]+)?",
                           rf"\g<1>{sha}\g<2> # {release}", text)
         drop = format_check_off(text)
-        path.write_text("".join(x for i, x in enumerate(text.splitlines(keepends=True)) if i not in drop))
+        write(root, path, "".join(x for i, x in enumerate(text.splitlines(keepends=True)) if i not in drop))
 
 
 def ruff_skip(root: Path, folders: list[Path], skip: list[str]) -> None:
@@ -373,7 +446,7 @@ def ruff_skip(root: Path, folders: list[Path], skip: list[str]) -> None:
             if conf:
                 by_config.setdefault(conf, []).append(str(path.relative_to(conf.parent)))
     for conf, rel in by_config.items():
-        exclude(conf, rel)
+        exclude(inside(root, conf), rel)
 
 
 def exclude(conf: Path, rel: list[str]) -> None:
@@ -386,11 +459,11 @@ def exclude(conf: Path, rel: list[str]) -> None:
 
 
 def apply(root: Path, release: str = "", sha: str = "", skip: list[str] = ()) -> None:
-    (root / ".editorconfig").write_text((HERE / "editorconfig").read_text())
+    write(root, root / ".editorconfig", (HERE / "editorconfig").read_text())
     ignore = root / ".gitignore"
     lines = ignore.read_text().splitlines() if ignore.exists() else []
     if not ignores_env(root):
-        ignore.write_text("\n".join([*lines, *([""] if lines else []), "# environment files", *ENV_IGNORE]) + "\n")
+        write(root, ignore, "\n".join([*lines, *([""] if lines else []), "# environment files", *ENV_IGNORE]) + "\n")
     for d, inputs in node_folders(root):
         folder, pkg = root / d, package(root / d)
         lint, pm = linter(folder, pkg) or "biome", manager(folder)
@@ -403,30 +476,30 @@ def apply(root: Path, release: str = "", sha: str = "", skip: list[str] = ()) ->
             conf = json.loads((HERE / "biome.json").read_text())
             if mine:
                 conf["formatter"]["includes"] = ["**", *(f"!{f}" for f in mine)]
-            (folder / "biome.json").write_text(json.dumps(conf, indent=2) + "\n")
+            write(root, folder / "biome.json",json.dumps(conf, indent=2) + "\n")
         elif lint == "eslint":
             if not any(folder.glob(".prettierrc*")) and not any(folder.glob("prettier.config.*")) and "prettier" not in pkg:
-                (folder / ".prettierrc.json").write_text((HERE / "prettierrc.json").read_text())
+                write(root, folder / ".prettierrc.json",(HERE / "prettierrc.json").read_text())
             path = folder / ".prettierignore"
             text = path.read_text() if path.exists() else (HERE / "prettierignore").read_text()
             if mine and "format:check" not in pkg.get("scripts", {}):
                 text = "\n".join([text.rstrip("\n"), "", SKIP_HEAD, *(f"/{f}" for f in mine), ""])
-            path.write_text(text)
-        add_scripts(folder, lint, pm)
+            write(root, path, text)
+        add_scripts(root, folder, lint, pm)
         if not (folder / ".nvmrc").exists() and "node-version-file" not in inputs:
-            (folder / ".nvmrc").write_text(str(inputs.get("node-version", "22")) + "\n")
+            write(root, folder / ".nvmrc",str(inputs.get("node-version", "22")) + "\n")
     unformatted = []
     for d, inputs in python_folders(root):
         if not ruff_config(root, root / d) and "$" not in d:
-            (root / "ruff.toml").write_text((HERE / "ruff.toml").read_text())
+            write(root, root / "ruff.toml",(HERE / "ruff.toml").read_text())
         if inputs.get("lint-command", "auto") == "auto" and not inputs.get("format-check", True):
             unformatted.append(root / d)
     ruff_skip(root, unformatted, skip)
     edit_ci(root, release, sha)
     if not (root / "AGENTS.md").exists():
-        (root / "AGENTS.md").write_text(guide(root))
+        write(root, root / "AGENTS.md", guide(root))
     if not (root / "CLAUDE.md").exists():
-        (root / "CLAUDE.md").write_text("@AGENTS.md\n")
+        write(root, root / "CLAUDE.md", "@AGENTS.md\n")
 
 
 def main(argv: list[str]) -> int:
