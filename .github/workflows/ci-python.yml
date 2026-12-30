@@ -243,7 +243,7 @@ jobs:
           log = os.path.join(os.environ.get("RUNNER_TEMP") or "/tmp", "test-output.log")
           text = open(log, encoding="utf-8", errors="replace").read() if os.path.exists(log) else ""
           text = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", text)
-          n, seen, unsure, last = {"passed": 0, "failed": 0, "skipped": 0}, False, False, 0
+          n, seen, last = {"passed": 0, "failed": 0, "skipped": 0}, False, 0
           kind = {"passed": "passed", "xpassed": "passed", "xfailed": "passed", "failed": "failed", "error": "failed",
                   "errors": "failed", "skipped": "skipped"}
           words = "passed|failed|skipped|xfailed|xpassed|errors?|deselected|warnings?|rerun|subtests passed"
@@ -258,13 +258,10 @@ jobs:
               bad = part.get("failures", 0) + part.get("errors", 0)
               n["failed"] += bad
               n["skipped"] += part.get("skipped", 0)
-              good = max(0, int(m[1]) - bad - part.get("skipped", 0))
-              if not good and part.get("skipped"):
-                  # Skipped subtests are counted beside whole tests, so the sum can hide a pass: read the progress marks.
-                  before = text[last : m.start()]
-                  marks = "".join(re.findall(r"^[.sFExu]+$", before, re.M))
-                  good = marks.count(".") + len(re.findall(r"\.\.\. ok$", before, re.M))
-                  unsure = unsure or not (good or marks or re.search(r"\.\.\. skipped", before))
+              # Skipped subtests are counted beside whole tests, so the sum can hide a pass: read the progress marks too.
+              before = text[last : m.start()]
+              marks = "".join(re.findall(r"^[.sFExu]+$", before, re.M))
+              good = max(0, int(m[1]) - bad - part.get("skipped", 0), marks.count(".") + len(re.findall(r"\.\.\. ok$", before, re.M)))
               n["passed"], last = n["passed"] + good, m.end()
           if seen:
               line = f"passed={n['passed']} failed={n['failed']} skipped={n['skipped']}"
@@ -277,7 +274,7 @@ jobs:
               sys.exit(0)  # the Test step has failed the job already
           if limit and not seen:
               sys.exit("::error::max-skipped is set but no pytest or unittest result was found in the test output.")
-          if seen and n["skipped"] and not n["passed"] and not unsure:
+          if seen and n["skipped"] and not n["passed"]:
               sys.exit(f"::error::Every test was skipped ({n['skipped']}): nothing was tested.")
           if limit and n["skipped"] > int(limit):
               sys.exit(f"::error::{n['skipped']} tests were skipped, at most {limit} may be. Run them here, or raise max-skipped with the reason.")

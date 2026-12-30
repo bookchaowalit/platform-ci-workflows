@@ -260,9 +260,10 @@ jobs:
           // node --test `# skipped 1`
           for (const m of text.matchAll(/^(?:#|ℹ) (pass|fail|cancelled|skipped|todo) (\d+)$/gm)) add(m[2], m[1]);
           // Playwright `  14 passed (12.3s)`
-          for (const m of text.matchAll(/^ {2}(\d+) (passed|failed|flaky|skipped|interrupted|did not run)(?: \([\d.]+(?:ms|s|m|h)\))?$/gm)) add(m[1], m[2]);
-          // Playwright --reporter=json, `"stats": {... "expected": 3, "skipped": 1, "unexpected": 0, "flaky": 0}`
-          for (const m of text.matchAll(/"expected":\s*(\d+),\s*"skipped":\s*(\d+),\s*"unexpected":\s*(\d+),\s*"flaky":\s*(\d+)/g)) {
+          const told = [...text.matchAll(/^ {2}(\d+) (passed|failed|flaky|skipped|interrupted|did not run)(?: \([\d.]+(?:ms|s|m|h)\))?$/gm)];
+          for (const m of told) add(m[1], m[2]);
+          // Playwright --reporter=json, `"stats": {... "expected": 3, "skipped": 1, "unexpected": 0, "flaky": 0}`; with `list,json` the lines above said it
+          if (!told.length) for (const m of text.matchAll(/"expected":\s*(\d+),\s*"skipped":\s*(\d+),\s*"unexpected":\s*(\d+),\s*"flaky":\s*(\d+)/g)) {
             add(m[1], "passed"); add(m[2], "skipped"); add(m[3], "failed"); add(m[4], "flaky");
           }
           const line = `passed=${n.passed} failed=${n.failed} skipped=${n.skipped}`;

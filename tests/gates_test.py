@@ -257,6 +257,7 @@ RESULTS = {
         ("unittest", "Ran 5 tests in 0.010s\n\nOK (skipped=2)\n", (3, 0, 2)),
         ("unittest failed", "Ran 5 tests in 0.010s\n\nFAILED (failures=1, errors=1, skipped=1, expected failures=1)\n", (2, 2, 1)),
         ("unittest subtests", "ss.\n------\nRan 2 tests in 0.000s\n\nOK (skipped=2)\n", (1, 0, 2)),
+        ("unittest some subtests", "...ss\n---\nRan 4 tests in 0.1s\n\nOK (skipped=2)\n", (3, 0, 2)),
         ("unittest twice", "..\n---\nRan 2 tests in 0.1s\n\nOK\n.ss\n---\nRan 2 tests in 0.1s\n\nOK (skipped=2)\n", (3, 0, 2)),
     ],
     "ci-node.yml": [
@@ -266,6 +267,7 @@ RESULTS = {
         ("node", "# tests 4\n# suites 0\n# pass 3\n# fail 0\n# cancelled 0\n# skipped 1\n# todo 0\n", (3, 0, 1)),
         ("playwright", "  2 skipped\n  1 did not run\n  14 passed (12.3s)\n", (14, 0, 3)),
         ("unit and browser", "      Tests  4 passed (4)\n  1 skipped\n  8 passed (1.2m)\n", (12, 0, 1)),
+        ("playwright twice", '  1 skipped\n  1 passed (1.2s)\n "expected": 1, "skipped": 1, "unexpected": 0, "flaky": 0\n', (1, 0, 1)),
         ("playwright json", '      Tests  4 passed (4)\n    "expected": 3,\n    "skipped": 1,\n    "unexpected": 0,\n    "flaky": 1\n', (8, 0, 1)),
     ],
 }
@@ -293,6 +295,9 @@ def skipped_cases(tmp: pathlib.Path) -> None:
         check(f"{side} ran: over the limit fails", ran(some, output, str(skip - 1)), False, f"{skip} tests were skipped")
         nothing = {"python": "9 skipped in 0.1s\n", "node": "      Tests  9 skipped (9)\n"}[side]
         check(f"{side} ran: every test skipped fails without a limit", ran("none", nothing), False, "nothing was tested")
+        if side == "python":
+            quiet = ran("quiet", "---\nRan 1 test in 0.0s\n\nOK (skipped=1)\n")
+            check("python ran: every test skipped fails with `unittest -q` too", quiet, False, "nothing was tested")
         check(f"{side} ran: an unknown runner is no failure without a limit", ran("other", "all good\n"), True, "test-evidence: unknown")
         check(f"{side} ran: an unknown runner fails with a limit", ran("other", "all good\n", "0"), False, "::error::max-skipped is set")
         check(f"{side} ran: a bad limit is refused", ran(some, output, "few"), False, "must be a whole number")
