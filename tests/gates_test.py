@@ -256,6 +256,7 @@ RESULTS = {
         ("two runs", "3 passed in 0.1s\n5 passed, 2 skipped in 0.2s\n", (8, 0, 2)),
         ("unittest", "Ran 5 tests in 0.010s\n\nOK (skipped=2)\n", (3, 0, 2)),
         ("unittest failed", "Ran 5 tests in 0.010s\n\nFAILED (failures=1, errors=1, skipped=1, expected failures=1)\n", (1, 2, 1)),
+        ("unittest unexpected", "Ran 3 tests in 0.010s\n\nFAILED (unexpected successes=1)\n", (2, 1, 0)),
         ("unittest subtests", "ss.\n------\nRan 2 tests in 0.000s\n\nOK (skipped=2)\n", (1, 0, 2)),
         ("unittest some subtests", "...ss\n---\nRan 4 tests in 0.1s\n\nOK (skipped=2)\n", (3, 0, 2)),
         ("unittest twice", "..\n---\nRan 2 tests in 0.1s\n\nOK\n.ss\n---\nRan 2 tests in 0.1s\n\nOK (skipped=2)\n", (3, 0, 2)),

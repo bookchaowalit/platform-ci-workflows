@@ -254,8 +254,8 @@ jobs:
                       n[kind[word]] += int(count)
           for m in re.finditer(r"^Ran (\d+) tests? in .*\n\s*\n?(OK|FAILED|NO TESTS RAN)(.*)$", text, re.M):  # unittest
               seen = True
-              part = {k: int(v) for k, v in re.findall(r"(expected failures|failures|errors|skipped)=(\d+)", m[3])}
-              bad = part.get("failures", 0) + part.get("errors", 0)
+              part = {k: int(v) for k, v in re.findall(r"(expected failures|unexpected successes|failures|errors|skipped)=(\d+)", m[3])}
+              bad = part.get("failures", 0) + part.get("errors", 0) + part.get("unexpected successes", 0)
               n["failed"] += bad
               n["skipped"] += part.get("skipped", 0)
               expected = part.get("expected failures", 0)
@@ -281,7 +281,7 @@ jobs:
           if limit and not any(n.values()):
               sys.exit("::error::max-skipped is set but no test ran.")
           if seen and n["skipped"] and not n["passed"] and not n["xfailed"]:
-              sys.exit(f"::error::Every test was skipped ({n['skipped']}): nothing was tested.")
+              sys.exit(f"::error::Every test was skipped ({n['skipped']}): nothing was tested. If some did run, let unittest print them: no -q.")
           if limit and n["skipped"] > int(limit):
               sys.exit(f"::error::{n['skipped']} tests were skipped, at most {limit} may be. Run them here, or raise max-skipped with the reason.")
           if n["skipped"] and not limit:
