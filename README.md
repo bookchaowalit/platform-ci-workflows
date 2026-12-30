@@ -122,6 +122,10 @@ as it adopts the TDD + SDD standard (ADR-0004 in `architecture-docs`).
 | `require-tests: true` | `ci-node` | With `test-command: auto`, `package.json` must have a `test` script. This also applies when coverage runs Vitest or Jest directly. (pytest already fails when it collects no tests.) |
 | `coverage-threshold: "80"` | `ci-node` | Runs `vitest run` (needs `@vitest/coverage-v8` or `-istanbul`; Vitest wins when both are listed) or `jest` directly with coverage. The gate compares the proportion of covered **lines** with the threshold. The json-summary percentage must agree with the counts within 0.01 percentage points. If the `test` script adds flags, env or a wrapper (`--project`, `NODE_OPTIONS`, dotenv), pass a custom `test-command` that writes `coverage/coverage-summary.json` (json-summary reporter). Set `test.coverage.include` (Vitest) or `collectCoverageFrom` (Jest), or files no test imports are left out of the total |
 | `coverage-threshold: "80"` | `ci-python` | Runs `pytest --cov` (installs pinned `pytest-cov` if missing) and gates **total** coverage with `coverage report --precision=2 --fail-under`. At an 80% threshold, 79.5% fails and 79.996% rounds to 80.00% and passes. A 100% threshold requires full coverage. Set `[tool.coverage.run] source` so only your code is measured and unimported files still count. A custom `test-command` must leave `.coverage` data. Run `coverage combine` after `coverage run -p` |
+| `max-skipped: "0"` | both | The most tests that may be skipped (v1.9.0). More fail the job, and so does a run whose result cannot be read (pytest, unittest, Vitest, Jest, `node --test` and Playwright are). Without it the job only says how many were skipped |
+
+Without any input, a run in which **every** test was skipped fails, and each run writes
+`test-evidence: passed=… failed=… skipped=…` to its log and summary. The hub's `quality_matrix.py` reads that line.
 
 Both workflows reject a coverage threshold paired with an empty `test-command`.
 

@@ -22,9 +22,11 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 STEP_ENV = {
     ("ci-node.yml", "Coverage gate"): {"THRESHOLD"},
     ("ci-node.yml", "Test"): {"CMD", "PM", "REQUIRE_TESTS", "THRESHOLD"},
+    ("ci-node.yml", "Tests that ran"): {"MAX_SKIPPED", "OUTCOME"},
     ("ci-python.yml", "Coverage gate"): {"THRESHOLD"},
     ("ci-python.yml", "Install dependencies"): {"CMD"},
     ("ci-python.yml", "Test"): {"CMD", "THRESHOLD"},
+    ("ci-python.yml", "Tests that ran"): {"MAX_SKIPPED", "OUTCOME"},
 }
 
 
@@ -45,7 +47,7 @@ def step(workflow: str, name: str) -> str:
 
 def run(script: str, cwd: pathlib.Path, **env: str) -> subprocess.CompletedProcess:
     summary = cwd / "summary.md"
-    full_env = {**os.environ, "GITHUB_STEP_SUMMARY": str(summary), **env}
+    full_env = {**os.environ, "GITHUB_STEP_SUMMARY": str(summary), "RUNNER_TEMP": str(cwd), **env}
     # `shell: bash` on GitHub runs `bash --noprofile --norc -eo pipefail {0}`.
     cmd = ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script]
     return subprocess.run(cmd, cwd=cwd, env=full_env, capture_output=True, text=True)
@@ -245,6 +247,58 @@ def python_cases(tmp: pathlib.Path) -> None:
           run(test, d, CMD="", THRESHOLD="80"), False, "coverage-threshold requires tests")
 
 
+# What each runner prints -> passed, failed, skipped. Real lines, with the colours some runners keep.
+RESULTS = {
+    "ci-python.yml": [
+        ("pytest", "....s\n4 passed, 1 skipped in 0.12s\n", (4, 0, 1)),
+        ("pytest long", "===== 1 failed, 2 passed, 1 xfailed, 3 warnings, 1 error in 1.20s =====\n", (3, 2, 0)),
+        ("pytest colour", "\x1b[32m873 passed\x1b[0m, \x1b[33m4 skipped\x1b[0m in 61.02s (0:01:01)\n", (873, 0, 4)),
+        ("two runs", "3 passed in 0.1s\n5 passed, 2 skipped in 0.2s\n", (8, 0, 2)),
+        ("unittest", "Ran 5 tests in 0.010s\n\nOK (skipped=2)\n", (3, 0, 2)),
+        ("unittest failed", "Ran 5 tests in 0.010s\n\nFAILED (failures=1, errors=1, skipped=1, expected failures=1)\n", (2, 2, 1)),
+    ],
+    "ci-node.yml": [
+        ("vitest", " Test Files  3 passed (3)\n      Tests  85 passed | 2 skipped (87)\n", (85, 0, 2)),
+        ("vitest colour", "\x1b[2m      Tests \x1b[22m \x1b[1m\x1b[32m9 passed\x1b[39m\x1b[22m\x1b[90m (9)\x1b[39m\n", (9, 0, 0)),
+        ("jest", "Test Suites: 1 passed, 1 total\nTests:       1 failed, 2 skipped, 1 todo, 5 passed, 9 total\n", (5, 1, 3)),
+        ("node", "# tests 4\n# suites 0\n# pass 3\n# fail 0\n# cancelled 0\n# skipped 1\n# todo 0\n", (3, 0, 1)),
+        ("playwright", "  2 skipped\n  1 did not run\n  14 passed (12.3s)\n", (14, 0, 3)),
+        ("unit and browser", "      Tests  4 passed (4)\n  1 skipped\n  8 passed (1.2m)\n", (12, 0, 1)),
+    ],
+}
+
+
+def skipped_cases(tmp: pathlib.Path) -> None:
+    for workflow, samples in RESULTS.items():
+        count, test = step(workflow, "Tests that ran"), step(workflow, "Test")
+        side = workflow[3:-4]
+        base = {"CMD": "", "THRESHOLD": ""} | ({"PM": "npm", "REQUIRE_TESTS": "false"} if side == "node" else {})
+
+        def ran(name: str, output: str, limit: str = "", outcome: str = "success") -> subprocess.CompletedProcess:
+            d = tmp / f"{side}-ran-{name}".replace(" ", "-")
+            d.mkdir(exist_ok=True)
+            (d / "said").write_text(output)
+            run(test, d, **{**base, "CMD": "cat said"})  # through the real Test step, which keeps the output
+            return run(count, d, MAX_SKIPPED=limit, OUTCOME=outcome)
+
+        for name, output, (good, bad, skip) in samples:
+            check(f"{side} ran: {name} is counted", ran(name, output, outcome="failure" if bad else "success"), True,
+                  f"test-evidence: passed={good} failed={bad} skipped={skip}")
+        some, output, (_, _, skip) = samples[0]
+        check(f"{side} ran: skipped tests are told, not failed, without a limit", ran(some, output), True, "Set max-skipped")
+        check(f"{side} ran: at the limit passes", ran(some, output, str(skip)), True, forbid="::")
+        check(f"{side} ran: over the limit fails", ran(some, output, str(skip - 1)), False, f"{skip} tests were skipped")
+        nothing = {"python": "9 skipped in 0.1s\n", "node": "      Tests  9 skipped (9)\n"}[side]
+        check(f"{side} ran: every test skipped fails without a limit", ran("none", nothing), False, "nothing was tested")
+        check(f"{side} ran: an unknown runner is no failure without a limit", ran("other", "all good\n"), True, "test-evidence: unknown")
+        check(f"{side} ran: an unknown runner fails with a limit", ran("other", "all good\n", "0"), False, "::error::max-skipped is set")
+        check(f"{side} ran: a bad limit is refused", ran(some, output, "few"), False, "must be a whole number")
+        d = tmp / f"{side}-exit"
+        d.mkdir()
+        check(f"{side} test: keeping the output does not hide a failure", run(test, d, **{**base, "CMD": "echo said; exit 3"}), False, "said")
+        check(f"{side} test: nor a failure in the middle of a command", run(test, d, **{**base, "CMD": "false; echo after"}), False, forbid="after")
+
+
 def main() -> int:
     for command in ("node", "uv"):
         if shutil.which(command) is None:
@@ -255,6 +309,7 @@ def main() -> int:
         node_cases(tmp)
         python_install_cases(tmp)
         python_cases(tmp)
+        skipped_cases(tmp)
     print(f"\n{len(FAILURES)} failed" if FAILURES else "\nall gate cases passed")
     return 1 if FAILURES else 0
 
