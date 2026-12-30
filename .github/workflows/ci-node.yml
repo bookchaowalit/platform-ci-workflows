@@ -264,8 +264,10 @@ jobs:
           for (const m of told) add(m[1], m[2]);
           // Playwright --reporter=json, `"stats": {... "expected": 3, "skipped": 1, "unexpected": 0, "flaky": 0}`; with `list,json` the lines above said it already
           const said = (word) => told.filter((m) => kind[m[2]] === word).reduce((sum, m) => sum + Number(m[1]), 0);
-          for (const m of text.matchAll(/"expected":\s*(\d+),\s*"skipped":\s*(\d+),\s*"unexpected":\s*(\d+),\s*"flaky":\s*(\d+)/g)) {
-            if (told.length && said("passed") === Number(m[1]) + Number(m[4]) && said("skipped") === Number(m[2]) && said("failed") === Number(m[3])) continue;
+          const stats = [...text.matchAll(/"expected":\s*(\d+),\s*"skipped":\s*(\d+),\s*"unexpected":\s*(\d+),\s*"flaky":\s*(\d+)/g)];
+          const all = (...groups) => stats.reduce((sum, m) => sum + groups.reduce((s, g) => s + Number(m[g]), 0), 0);
+          const again = told.length && said("passed") === all(1, 4) && said("skipped") === all(2) && said("failed") === all(3);
+          for (const m of again ? [] : stats) {
             add(m[1], "passed"); add(m[2], "skipped"); add(m[3], "failed"); add(m[4], "flaky");
           }
           const line = `passed=${n.passed} failed=${n.failed} skipped=${n.skipped}`;
@@ -274,7 +276,7 @@ jobs:
           if (!green) process.exit(0); // the Test step has failed the job already
           if (limit && !seen) stop("max-skipped is set but no Vitest, Jest, node or Playwright result was found in the test output.");
           if (limit && !n.passed && !n.skipped) stop("max-skipped is set but no test ran.");
-          if (seen && n.skipped && !n.passed && !limit) stop(`Every test was skipped (${n.skipped}): nothing was tested.`);
+          if (seen && n.skipped && !n.passed) stop(`Every test was skipped (${n.skipped}): nothing was tested.`);
           if (limit && n.skipped > Number(limit)) stop(`${n.skipped} tests were skipped, at most ${limit} may be. Run them here, or raise max-skipped with the reason.`);
           if (n.skipped && !limit) console.log(`::notice::${n.skipped} tests were skipped. Set max-skipped to keep the number from growing unseen.`);
           EOF

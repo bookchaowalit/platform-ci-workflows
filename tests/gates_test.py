@@ -268,6 +268,8 @@ RESULTS = {
         ("playwright", "  2 skipped\n  1 did not run\n  14 passed (12.3s)\n", (14, 0, 3)),
         ("unit and browser", "      Tests  4 passed (4)\n  1 skipped\n  8 passed (1.2m)\n", (12, 0, 1)),
         ("playwright twice", '  1 skipped\n  1 passed (1.2s)\n "expected": 1, "skipped": 1, "unexpected": 0, "flaky": 0\n', (1, 0, 1)),
+        ("playwright list,json in two projects", '  2 passed (1.2s)\n  1 skipped\n "expected": 2, "skipped": 1, "unexpected": 0, "flaky": 0\n'
+         '  3 passed (1.2s)\n  1 skipped\n "expected": 3, "skipped": 1, "unexpected": 0, "flaky": 0\n', (5, 0, 2)),
         ("playwright two runs", '  5 passed (1.2s)\n "expected": 3, "skipped": 1, "unexpected": 0, "flaky": 0\n', (8, 0, 1)),
         ("playwright json", '      Tests  4 passed (4)\n    "expected": 3,\n    "skipped": 1,\n    "unexpected": 0,\n    "flaky": 1\n', (8, 0, 1)),
     ],
@@ -296,7 +298,9 @@ def skipped_cases(tmp: pathlib.Path) -> None:
         check(f"{side} ran: over the limit fails", ran(some, output, str(skip - 1)), False, f"{skip} tests were skipped")
         nothing = {"python": "9 skipped in 0.1s\n", "node": "      Tests  9 skipped (9)\n"}[side]
         check(f"{side} ran: every test skipped fails without a limit", ran("none", nothing), False, "nothing was tested")
+        check(f"{side} ran: every test skipped fails within the limit too", ran("none", nothing, "9"), False, "nothing was tested")
         if side == "python":
+            check("python ran: no test found fails with a limit", ran("zero", "\n---\nRan 0 tests in 0.0s\n\nOK\n", "0"), False, "no test ran")
             quiet = ran("quiet", "---\nRan 1 test in 0.0s\n\nOK (skipped=1)\n")
             check("python ran: `unittest -q` within the limit passes", ran("quiet2", "---\nRan 2 tests in 0.0s\n\nOK (skipped=2)\n", "2"), True)
             check("python ran: a test whose only marks are skipped subtests passes within the limit", ran("subtests", "test_a (t.T.test_a) ... skipped 'x'\n\n---\nRan 1 test in 0.0s\n\nOK (skipped=1)\n", "1"), True)
