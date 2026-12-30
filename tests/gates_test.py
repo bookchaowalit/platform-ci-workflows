@@ -256,6 +256,8 @@ RESULTS = {
         ("two runs", "3 passed in 0.1s\n5 passed, 2 skipped in 0.2s\n", (8, 0, 2)),
         ("unittest", "Ran 5 tests in 0.010s\n\nOK (skipped=2)\n", (3, 0, 2)),
         ("unittest failed", "Ran 5 tests in 0.010s\n\nFAILED (failures=1, errors=1, skipped=1, expected failures=1)\n", (2, 2, 1)),
+        ("unittest subtests", "ss.\n------\nRan 2 tests in 0.000s\n\nOK (skipped=2)\n", (1, 0, 2)),
+        ("unittest twice", "..\n---\nRan 2 tests in 0.1s\n\nOK\n.ss\n---\nRan 2 tests in 0.1s\n\nOK (skipped=2)\n", (3, 0, 2)),
     ],
     "ci-node.yml": [
         ("vitest", " Test Files  3 passed (3)\n      Tests  85 passed | 2 skipped (87)\n", (85, 0, 2)),
@@ -264,6 +266,7 @@ RESULTS = {
         ("node", "# tests 4\n# suites 0\n# pass 3\n# fail 0\n# cancelled 0\n# skipped 1\n# todo 0\n", (3, 0, 1)),
         ("playwright", "  2 skipped\n  1 did not run\n  14 passed (12.3s)\n", (14, 0, 3)),
         ("unit and browser", "      Tests  4 passed (4)\n  1 skipped\n  8 passed (1.2m)\n", (12, 0, 1)),
+        ("playwright json", '      Tests  4 passed (4)\n    "expected": 3,\n    "skipped": 1,\n    "unexpected": 0,\n    "flaky": 1\n', (8, 0, 1)),
     ],
 }
 
@@ -293,6 +296,7 @@ def skipped_cases(tmp: pathlib.Path) -> None:
         check(f"{side} ran: an unknown runner is no failure without a limit", ran("other", "all good\n"), True, "test-evidence: unknown")
         check(f"{side} ran: an unknown runner fails with a limit", ran("other", "all good\n", "0"), False, "::error::max-skipped is set")
         check(f"{side} ran: a bad limit is refused", ran(some, output, "few"), False, "must be a whole number")
+        check(f"{side} ran: a limit without any tests fails", ran("off", "", "0", outcome="skipped"), False, "no tests run")
         d = tmp / f"{side}-exit"
         d.mkdir()
         check(f"{side} test: keeping the output does not hide a failure", run(test, d, **{**base, "CMD": "echo said; exit 3"}), False, "said")
