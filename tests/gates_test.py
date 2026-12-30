@@ -268,6 +268,7 @@ RESULTS = {
         ("playwright", "  2 skipped\n  1 did not run\n  14 passed (12.3s)\n", (14, 0, 3)),
         ("unit and browser", "      Tests  4 passed (4)\n  1 skipped\n  8 passed (1.2m)\n", (12, 0, 1)),
         ("playwright twice", '  1 skipped\n  1 passed (1.2s)\n "expected": 1, "skipped": 1, "unexpected": 0, "flaky": 0\n', (1, 0, 1)),
+        ("playwright two runs", '  5 passed (1.2s)\n "expected": 3, "skipped": 1, "unexpected": 0, "flaky": 0\n', (8, 0, 1)),
         ("playwright json", '      Tests  4 passed (4)\n    "expected": 3,\n    "skipped": 1,\n    "unexpected": 0,\n    "flaky": 1\n', (8, 0, 1)),
     ],
 }
@@ -297,6 +298,7 @@ def skipped_cases(tmp: pathlib.Path) -> None:
         check(f"{side} ran: every test skipped fails without a limit", ran("none", nothing), False, "nothing was tested")
         if side == "python":
             quiet = ran("quiet", "---\nRan 1 test in 0.0s\n\nOK (skipped=1)\n")
+            check("python ran: `unittest -q` within the limit passes", ran("quiet2", "---\nRan 2 tests in 0.0s\n\nOK (skipped=2)\n", "2"), True)
             check("python ran: every test skipped fails with `unittest -q` too", quiet, False, "nothing was tested")
         check(f"{side} ran: an unknown runner is no failure without a limit", ran("other", "all good\n"), True, "test-evidence: unknown")
         check(f"{side} ran: an unknown runner fails with a limit", ran("other", "all good\n", "0"), False, "::error::max-skipped is set")
