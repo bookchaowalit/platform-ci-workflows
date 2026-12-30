@@ -61,6 +61,12 @@ on:
         description: Optional build command, e.g. "npm run build". "" skips.
         type: string
         default: ""
+      max-skipped:
+        description: >-
+          The most tests that may be skipped, e.g. "0". A run with more fails, and so does one whose result cannot be
+          read. "" only reports the number. A run in which every test was skipped always fails.
+        type: string
+        default: ""
       postgres:
         description: Start a disposable PostgreSQL and export DATABASE_URL (start-postgres on Railway, the preinstalled server on GitHub-hosted).
         type: boolean
@@ -184,6 +190,7 @@ jobs:
           fi
 
       - name: Test
+        id: test
         if: inputs.test-command != '' || inputs.coverage-threshold != ''
         env:
           CMD: ${{ inputs.test-command }}
@@ -191,6 +198,10 @@ jobs:
           REQUIRE_TESTS: ${{ inputs.require-tests }}
           THRESHOLD: ${{ inputs.coverage-threshold }}
         run: |
+          # Kept for the next step, which counts what really ran. Not a pipe: a server that a test left
+          # running would hold a pipe open and hang the step.
+          log="${RUNNER_TEMP:-/tmp}/test-output.log"; : > "$log"
+          exec > >(tee "$log") 2>&1
           if [ -z "$CMD" ]; then
             echo "::error::coverage-threshold requires tests. Set test-command to auto or a command."
             exit 1
@@ -221,6 +232,54 @@ jobs:
           else
             echo "::warning::No test script; tests skipped."
           fi
+
+      - name: Tests that ran
+        # A green run says nothing about tests that were skipped: count them, and stop where the caller set a limit.
+        if: always() && (steps.test.outcome == 'success' || steps.test.outcome == 'failure' || (inputs.max-skipped != '' && inputs.test-command == '' && inputs.coverage-threshold == ''))
+        env:
+          MAX_SKIPPED: ${{ inputs.max-skipped }}
+          OUTCOME: ${{ steps.test.outcome }}
+        run: |
+          sleep 1  # let `tee` finish the file
+          node - <<'EOF'
+          const fs = require("fs"), path = require("path");
+          const limit = process.env.MAX_SKIPPED, green = process.env.OUTCOME === "success";
+          const stop = (why) => { console.log(`::error::${why}`); process.exit(1); };
+          if (limit && !/^\d+$/.test(limit)) stop(`max-skipped must be a whole number, got "${limit}".`);
+          if (limit && process.env.OUTCOME === "skipped") stop("max-skipped is set but no tests run. Set test-command to auto or a command.");
+          const log = path.join(process.env.RUNNER_TEMP || "/tmp", "test-output.log");
+          const text = (fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "").replace(/\x1b\[[0-9;]*[A-Za-z]/g, "");
+          const n = { passed: 0, failed: 0, skipped: 0 };
+          const kind = { passed: "passed", pass: "passed", flaky: "passed", failed: "failed", fail: "failed", cancelled: "failed",
+            interrupted: "failed", skipped: "skipped", todo: "skipped", "did not run": "skipped" };
+          let seen = false;
+          const add = (count, word) => { seen = true; n[kind[word]] += Number(count); };
+          // Vitest `Tests  85 passed | 2 skipped (87)`, Jest `Tests:  2 skipped, 5 passed, 7 total`
+          for (const m of text.matchAll(/^\s*Tests:?\s+(\d+ (?:passed|failed|skipped|todo).*)$/gm))
+            for (const x of m[1].matchAll(/(\d+) (passed|failed|skipped|todo)/g)) add(x[1], x[2]);
+          // node --test `# skipped 1`
+          for (const m of text.matchAll(/^(?:#|ℹ) (pass|fail|cancelled|skipped|todo) (\d+)$/gm)) add(m[2], m[1]);
+          // Playwright `  14 passed (12.3s)`
+          const told = [...text.matchAll(/^ {2}(\d+) (passed|failed|flaky|skipped|interrupted|did not run)(?: \([\d.]+(?:ms|s|m|h)\))?$/gm)];
+          for (const m of told) add(m[1], m[2]);
+          // Playwright --reporter=json, `"stats": {... "expected": 3, "skipped": 1, "unexpected": 0, "flaky": 0}`; with `list,json` the lines above said it already
+          const said = (word) => told.filter((m) => kind[m[2]] === word).reduce((sum, m) => sum + Number(m[1]), 0);
+          const stats = [...text.matchAll(/"expected":\s*(\d+),\s*"skipped":\s*(\d+),\s*"unexpected":\s*(\d+),\s*"flaky":\s*(\d+)/g)];
+          const all = (...groups) => stats.reduce((sum, m) => sum + groups.reduce((s, g) => s + Number(m[g]), 0), 0);
+          const again = told.length && said("passed") === all(1, 4) && said("skipped") === all(2) && said("failed") === all(3);
+          for (const m of again ? [] : stats) {
+            add(m[1], "passed"); add(m[2], "skipped"); add(m[3], "failed"); add(m[4], "flaky");
+          }
+          const line = `passed=${n.passed} failed=${n.failed} skipped=${n.skipped}`;
+          console.log(`test-evidence: ${seen ? line : "unknown"}`);
+          if (seen) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Tests that ran\n\n${line}\n\n`);
+          if (!green) process.exit(0); // the Test step has failed the job already
+          if (limit && !seen) stop("max-skipped is set but no Vitest, Jest, node or Playwright result was found in the test output.");
+          if (limit && !n.passed && !n.skipped) stop("max-skipped is set but no test ran.");
+          if (seen && n.skipped && !n.passed) stop(`Every test was skipped (${n.skipped}): nothing was tested.`);
+          if (limit && n.skipped > Number(limit)) stop(`${n.skipped} tests were skipped, at most ${limit} may be. Run them here, or raise max-skipped with the reason.`);
+          if (n.skipped && !limit) console.log(`::notice::${n.skipped} tests were skipped. Set max-skipped to keep the number from growing unseen.`);
+          EOF
 
       - name: Coverage gate
         if: inputs.coverage-threshold != ''
