@@ -273,7 +273,8 @@ jobs:
           if (seen) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Tests that ran\n\n${line}\n\n`);
           if (!green) process.exit(0); // the Test step has failed the job already
           if (limit && !seen) stop("max-skipped is set but no Vitest, Jest, node or Playwright result was found in the test output.");
-          if (seen && n.skipped && !n.passed) stop(`Every test was skipped (${n.skipped}): nothing was tested.`);
+          if (limit && !n.passed && !n.skipped) stop("max-skipped is set but no test ran.");
+          if (seen && n.skipped && !n.passed && !limit) stop(`Every test was skipped (${n.skipped}): nothing was tested.`);
           if (limit && n.skipped > Number(limit)) stop(`${n.skipped} tests were skipped, at most ${limit} may be. Run them here, or raise max-skipped with the reason.`);
           if (n.skipped && !limit) console.log(`::notice::${n.skipped} tests were skipped. Set max-skipped to keep the number from growing unseen.`);
           EOF

@@ -299,6 +299,7 @@ def skipped_cases(tmp: pathlib.Path) -> None:
         if side == "python":
             quiet = ran("quiet", "---\nRan 1 test in 0.0s\n\nOK (skipped=1)\n")
             check("python ran: `unittest -q` within the limit passes", ran("quiet2", "---\nRan 2 tests in 0.0s\n\nOK (skipped=2)\n", "2"), True)
+            check("python ran: a test whose only marks are skipped subtests passes within the limit", ran("subtests", "test_a (t.T.test_a) ... skipped 'x'\n\n---\nRan 1 test in 0.0s\n\nOK (skipped=1)\n", "1"), True)
             check("python ran: every test skipped fails with `unittest -q` too", quiet, False, "nothing was tested")
         check(f"{side} ran: an unknown runner is no failure without a limit", ran("other", "all good\n"), True, "test-evidence: unknown")
         check(f"{side} ran: an unknown runner fails with a limit", ran("other", "all good\n", "0"), False, "::error::max-skipped is set")
