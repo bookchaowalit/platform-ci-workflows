@@ -243,9 +243,8 @@ jobs:
           log = os.path.join(os.environ.get("RUNNER_TEMP") or "/tmp", "test-output.log")
           text = open(log, encoding="utf-8", errors="replace").read() if os.path.exists(log) else ""
           text = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", text)
-          n, seen, last = {"passed": 0, "failed": 0, "skipped": 0}, False, 0
-          unclear = False  # unittest counts skipped subtests beside whole tests, so passes can be hidden
-          kind = {"passed": "passed", "xpassed": "passed", "xfailed": "passed", "failed": "failed", "error": "failed",
+          n, seen, last = {"passed": 0, "failed": 0, "skipped": 0, "xfailed": 0}, False, 0
+          kind = {"passed": "passed", "xpassed": "passed", "xfailed": "xfailed", "failed": "failed", "error": "failed",
                   "errors": "failed", "skipped": "skipped"}
           words = "passed|failed|skipped|xfailed|xpassed|errors?|deselected|warnings?|rerun|subtests passed"
           for m in re.finditer(rf"^(?:=+ )?((?:\d+ (?:{words})(?:, )?)+) in [\d.]+s", text, re.M):  # pytest
@@ -255,18 +254,21 @@ jobs:
                       n[kind[word]] += int(count)
           for m in re.finditer(r"^Ran (\d+) tests? in .*\n\s*\n?(OK|FAILED|NO TESTS RAN)(.*)$", text, re.M):  # unittest
               seen = True
-              part = {k: int(v) for k, v in re.findall(r"(failures|errors|skipped)=(\d+)", re.sub(r"expected failures=\d+", "", m[3]))}
+              part = {k: int(v) for k, v in re.findall(r"(expected failures|failures|errors|skipped)=(\d+)", m[3])}
               bad = part.get("failures", 0) + part.get("errors", 0)
               n["failed"] += bad
               n["skipped"] += part.get("skipped", 0)
+              expected = part.get("expected failures", 0)
+              n["xfailed"] += expected
               # Skipped subtests are counted beside whole tests, so the sum can hide a pass: read the progress marks too.
               before = text[last : m.start()]
               marks = "".join(re.findall(r"^[.sFExu]+$", before, re.M))
-              good = max(0, int(m[1]) - bad - part.get("skipped", 0), marks.count(".") + len(re.findall(r"\.\.\. ok$", before, re.M)))
-              unclear = unclear or (not good and part.get("skipped", 0) > 0)
+              good = max(0, int(m[1]) - bad - expected - part.get("skipped", 0), marks.count(".") + len(re.findall(r"\.\.\. ok$", before, re.M)))
               n["passed"], last = n["passed"] + good, m.end()
           if seen:
               line = f"passed={n['passed']} failed={n['failed']} skipped={n['skipped']}"
+              if n["xfailed"]:
+                  print(f"{n['xfailed']} more failed as expected")
               print(f"test-evidence: {line}")
               with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
                   f.write(f"### Tests that ran\n\n{line}\n\n")
@@ -278,7 +280,7 @@ jobs:
               sys.exit("::error::max-skipped is set but no pytest or unittest result was found in the test output.")
           if limit and not any(n.values()):
               sys.exit("::error::max-skipped is set but no test ran.")
-          if seen and n["skipped"] and not n["passed"] and not (unclear and limit):
+          if seen and n["skipped"] and not n["passed"] and not n["xfailed"]:
               sys.exit(f"::error::Every test was skipped ({n['skipped']}): nothing was tested.")
           if limit and n["skipped"] > int(limit):
               sys.exit(f"::error::{n['skipped']} tests were skipped, at most {limit} may be. Run them here, or raise max-skipped with the reason.")

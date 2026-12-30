@@ -251,11 +251,11 @@ def python_cases(tmp: pathlib.Path) -> None:
 RESULTS = {
     "ci-python.yml": [
         ("pytest", "....s\n4 passed, 1 skipped in 0.12s\n", (4, 0, 1)),
-        ("pytest long", "===== 1 failed, 2 passed, 1 xfailed, 3 warnings, 1 error in 1.20s =====\n", (3, 2, 0)),
+        ("pytest long", "===== 1 failed, 2 passed, 1 xfailed, 3 warnings, 1 error in 1.20s =====\n", (2, 2, 0)),
         ("pytest colour", "\x1b[32m873 passed\x1b[0m, \x1b[33m4 skipped\x1b[0m in 61.02s (0:01:01)\n", (873, 0, 4)),
         ("two runs", "3 passed in 0.1s\n5 passed, 2 skipped in 0.2s\n", (8, 0, 2)),
         ("unittest", "Ran 5 tests in 0.010s\n\nOK (skipped=2)\n", (3, 0, 2)),
-        ("unittest failed", "Ran 5 tests in 0.010s\n\nFAILED (failures=1, errors=1, skipped=1, expected failures=1)\n", (2, 2, 1)),
+        ("unittest failed", "Ran 5 tests in 0.010s\n\nFAILED (failures=1, errors=1, skipped=1, expected failures=1)\n", (1, 2, 1)),
         ("unittest subtests", "ss.\n------\nRan 2 tests in 0.000s\n\nOK (skipped=2)\n", (1, 0, 2)),
         ("unittest some subtests", "...ss\n---\nRan 4 tests in 0.1s\n\nOK (skipped=2)\n", (3, 0, 2)),
         ("unittest twice", "..\n---\nRan 2 tests in 0.1s\n\nOK\n.ss\n---\nRan 2 tests in 0.1s\n\nOK (skipped=2)\n", (3, 0, 2)),
@@ -302,8 +302,9 @@ def skipped_cases(tmp: pathlib.Path) -> None:
         if side == "python":
             check("python ran: no test found fails with a limit", ran("zero", "\n---\nRan 0 tests in 0.0s\n\nOK\n", "0"), False, "no test ran")
             quiet = ran("quiet", "---\nRan 1 test in 0.0s\n\nOK (skipped=1)\n")
-            check("python ran: `unittest -q` within the limit passes", ran("quiet2", "---\nRan 2 tests in 0.0s\n\nOK (skipped=2)\n", "2"), True)
-            check("python ran: a test whose only marks are skipped subtests passes within the limit", ran("subtests", "test_a (t.T.test_a) ... skipped 'x'\n\n---\nRan 1 test in 0.0s\n\nOK (skipped=1)\n", "1"), True)
+            check("python ran: `unittest -q`, every test skipped, fails within the limit too", ran("quiet2", "---\nRan 2 tests in 0.0s\n\nOK (skipped=2)\n", "2"), False, "nothing was tested")
+            check("python ran: an expected failure ran, so not every test was skipped", ran("xfail", "1 skipped, 2 xfailed in 0.1s\n", "1"), True, "passed=0 failed=0 skipped=1")
+            check("python ran: a test of which only skipped parts are seen fails within the limit too", ran("subtests", "test_a (t.T.test_a) ... skipped 'x'\n\n---\nRan 1 test in 0.0s\n\nOK (skipped=1)\n", "1"), False, "nothing was tested")
             check("python ran: every test skipped fails with `unittest -q` too", quiet, False, "nothing was tested")
         check(f"{side} ran: an unknown runner is no failure without a limit", ran("other", "all good\n"), True, "test-evidence: unknown")
         check(f"{side} ran: an unknown runner fails with a limit", ran("other", "all good\n", "0"), False, "::error::max-skipped is set")
