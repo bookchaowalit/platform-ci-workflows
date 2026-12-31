@@ -30,6 +30,7 @@ PRETTIER = "3.10.3"
 BIOME = "2.6.12"
 MYPY = "2.4.0"  # the versions ci-python falls back to
 PYRIGHT = "1.1.414"
+PYTEST_COV = "7.1.0"
 CODE = "ts,tsx,js,jsx,mjs,cjs,mts,cts"  # not CSS: tests read some style sheets as text
 PRETTIER_GLOB = f'"**/*.{{{CODE}}}"'
 SKIP_HEAD = "# Changed by an open pull request when the formatter came in; remove a line once its file is formatted."
@@ -71,8 +72,17 @@ def inside(root: Path, path: Path) -> Path:
     return path
 
 
+UNDO: dict[Path, bytes | None] = {}  # what the files `apply` touches held before; None: there was no file
+
+
+def remember(root: Path, path: Path) -> None:
+    real = inside(root, path).resolve()
+    UNDO.setdefault(real, real.read_bytes() if real.exists() else None)
+
+
 def write(root: Path, path: Path, text: str) -> None:
-    inside(root, path).write_text(text)
+    remember(root, path)
+    path.write_text(text)
 
 
 def project(root: Path, inputs: dict) -> str:
@@ -103,7 +113,18 @@ def matrix_runs(job: dict) -> list[dict]:
             runs.append(dict(extra))
 
     def fill(value: object, run: dict) -> object:
-        return re.sub(r"\$\{\{\s*matrix\.([\w-]+)\s*\}\}", lambda m: str(run.get(m[1], m[0])), value) if isinstance(value, str) else value
+        if not isinstance(value, str):
+            return value
+        expression = r"\$\{\{\s*matrix\.([\w-]+)\s*\}\}"
+        whole = re.fullmatch(expression, value.strip())
+        if whole and isinstance(run.get(whole[1]), bool):
+            return run[whole[1]]  # a boolean input stays one: the text "False" would count as true
+
+        def text(m: re.Match) -> str:
+            found = run.get(m[1], m[0])
+            return str(found).lower() if isinstance(found, bool) else str(found)
+
+        return re.sub(expression, text, value)
 
     return [{k: fill(v, r) for k, v in inputs.items()} for r in (runs if matrix else [{}])]
 
@@ -178,8 +199,9 @@ def python_folders(root: Path) -> list[tuple[str, dict]]:
         d = project(root, inputs)
         if d not in out or (out[d].get("lint-command") == "" != inputs.get("lint-command")):
             out[d] = inputs
-        elif (out[d].get("lint-command") == "") == (inputs.get("lint-command") == "") and release(inputs) > release(out[d]):
-            out[d] = {**inputs, "format-check": inputs.get("format-check", True) and out[d].get("format-check", True)}
+        elif (out[d].get("lint-command") == "") == (inputs.get("lint-command") == ""):
+            newest = inputs if release(inputs) > release(out[d]) else out[d]
+            out[d] = {**newest, "format-check": inputs.get("format-check", True) and out[d].get("format-check", True)}
     return list(out.items())
 
 
@@ -226,21 +248,32 @@ def node_steps(folder: Path, inputs: dict, scripts: dict, pm: str) -> dict:
     return {**steps, "build": inputs.get("build-command", "") if inputs else script("build")}
 
 
+def uv_run(folder: Path, tool: str, fallback: str, command: str) -> str:
+    """As CI: the project's own tool where it installs one, the fallback version otherwise."""
+    asked = "\n".join(p.read_text() for p in (folder / "pyproject.toml", *folder.glob("requirements*.txt")) if p.exists())
+    own = re.search(rf"(^|[\"'])\s*{tool}\s*([\[=<>~!;\"']|$)", asked, re.M)
+    return f"uv run --no-sync {'' if own else f'--with {tool}=={fallback} '}{command}"
+
+
+def python_test(folder: Path, inputs: dict) -> str:
+    """The Test step of ci-python and, with a threshold, its coverage gate."""
+    test, threshold = str(inputs.get("test-command", "auto")).strip(), str(inputs.get("coverage-threshold", ""))
+    if not test or not threshold:
+        return "uv run --no-sync python -m pytest -q" if test == "auto" else test
+    if test == "auto":
+        test = uv_run(folder, "pytest-cov", PYTEST_COV, "python -m pytest -q --cov --cov-report=")
+    gate = uv_run(folder, "pytest-cov", PYTEST_COV, f"python -m coverage report --show-missing --precision=2 --fail-under={threshold}")
+    return test + ("\n" if "\n" in test else " && ") + gate
+
+
 def typecheck(folder: Path) -> str:
     """The type checker ci-python picks on its own."""
     config = folder / "pyproject.toml"
     text = config.read_text() if config.exists() else ""
-    asked = text + "".join(p.read_text() for p in folder.glob("requirements*.txt"))
-
-    def run(tool: str, fallback: str, args: str = "") -> str:
-        # As CI: the project's own checker where it installs one, the fallback version otherwise.
-        own = re.search(rf"(^|[\"'])\s*{tool}\s*([\[=<>~!;\"']|$)", asked, re.M)
-        return f"uv run --no-sync {'' if own else f'--with {tool}=={fallback} '}{tool}{args}"
-
     if re.search(r"^\[tool\.mypy\]", text, re.M) or (folder / "mypy.ini").exists() or (folder / ".mypy.ini").exists():
-        return run("mypy", MYPY, " .")
+        return uv_run(folder, "mypy", MYPY, "mypy .")
     if re.search(r"^\[tool\.pyright\]", text, re.M) or (folder / "pyrightconfig.json").exists():
-        return run("pyright", PYRIGHT)
+        return uv_run(folder, "pyright", PYRIGHT, "pyright")
     return ""
 
 
@@ -272,8 +305,7 @@ def commands(root: Path) -> list[dict]:
             entry["lint"] = inputs["lint-command"]
         types = inputs.get("typecheck-command", "auto")
         entry["typecheck"] = typecheck(folder) if types == "auto" else types
-        test = inputs.get("test-command", "auto")
-        entry["test"] = "uv run --no-sync python -m pytest -q" if test == "auto" else test
+        entry["test"] = python_test(folder, inputs)
         out.append(entry)
     def shown(command: str) -> str:
         """A shell cannot expand a GitHub expression: such a command is for reading only."""
@@ -306,13 +338,14 @@ def check(root: Path) -> list[str]:
         # ci-node installs with npm or pnpm only; a project CI does not know may use Yarn.
         accepted = ("package-lock.json", "pnpm-lock.yaml", *(() if inputs else ("yarn.lock",)))
         need(any((x if d == "." else f"{d}/{x}") in files for x in accepted), at + "no lockfile")
-        lock = folder / "package-lock.json"
-        if lock.exists():
-            locked = json.loads(lock.read_text()).get("packages", {}).get("", {})
-            need(all(locked.get(k, {}) == pkg.get(k, {}) for k in ("dependencies", "devDependencies")), at + "the lockfile is behind package.json")
+        need(not lock_behind(folder, pkg), at + "the lockfile is behind package.json")
         need(inputs.get("format-command", "auto") != "", at + "CI skips the format check")
         for s in ("lint", "format", "format:check", "check"):
             need(s in scripts, f"{at}no `{s}` script")
+        # Any job of this folder may ask for tests, not only the first one.
+        tests = any(name == "ci-node" and project(root, i) == d and i.get("require-tests") is True and i.get("test-command", "auto") == "auto"
+                    for name, i in jobs(root))
+        need(scripts.get("test") or not tests, at + "no `test` script, and CI requires one")
         need("tsconfig.json" not in {p.name for p in folder.iterdir()} or "typecheck" in scripts, at + "no `typecheck` script")
         need((folder / ".nvmrc").exists() or "node-version-file" in inputs, at + "no .nvmrc")
         if inputs and (folder / ".nvmrc").exists() and not inputs.get("node-version-file"):
@@ -321,8 +354,8 @@ def check(root: Path) -> list[str]:
     for d, inputs in python_folders(root):
         at = "" if d == "." else f"{d}: "
         need(ruff_config(root, root / d), at + "no Ruff rules")
-        project = root / d / "pyproject.toml"
-        if project.exists() and inputs.get("install-command", "auto") == "auto" and re.search(r"^dependencies\s*=\s*\[\s*[^\]\s]", project.read_text(), re.M):
+        config = root / d / "pyproject.toml"
+        if config.exists() and inputs.get("install-command", "auto") == "auto" and re.search(r"^dependencies\s*=\s*\[\s*[^\]\s]", config.read_text(), re.M):
             need((root / d / "uv.lock").exists() or any((root / d).glob("requirements*.txt")), at + "no uv.lock")
         if inputs.get("lint-command", "auto") == "auto":
             need(inputs.get("format-check", True), at + "CI does not check the Python format")
@@ -351,8 +384,18 @@ def lock_behind(folder: Path, pkg: dict) -> bool:
     if pnpm.exists():
         doc = (list(yaml.safe_load_all(pnpm.read_text())) or [None])[-1] or {}
         entry = (doc.get("importers") or {}).get(".", doc)
-        return any({name: v.get("specifier") if isinstance(v, dict) else None
-                    for name, v in (entry.get(k) or {}).items()} != pkg.get(k, {}) for k in groups)
+        asked = {k: pkg.get(k, {}) for k in groups}
+        if (doc.get("settings") or {}).get("autoInstallPeers"):  # pnpm locks the peers as dependencies
+            peers = {n: v for n, v in pkg.get("peerDependencies", {}).items() if n not in asked["devDependencies"]}
+            asked["dependencies"] = {**peers, **asked["dependencies"]}
+        # An override (`name` or `name@range`) takes the place of what package.json asks for.
+        forced = {(re.sub(r"(?<=.)@.*", "", str(k)), v) for k, v in (doc.get("overrides") or {}).items()}
+
+        def behind(group: str) -> bool:
+            locked = {n: v.get("specifier") if isinstance(v, dict) else None for n, v in (entry.get(group) or {}).items()}
+            return set(locked) != set(asked[group]) or any(v != asked[group][n] and (n, v) not in forced for n, v in locked.items())
+
+        return any(behind(k) for k in groups)
     if npm.exists():
         locked = json.loads(npm.read_text()).get("packages", {}).get("", {})
         return any(locked.get(k, {}) != pkg.get(k, {}) for k in groups)
@@ -388,20 +431,12 @@ def add_scripts(root: Path, folder: Path, lint: str, pm: str) -> None:
         s["check"] = f"{run}format:check && {s['check']}"
     pkg["devDependencies"] = dict(sorted(dev.items()))
     indent = re.search(r"^([ \t]+)\"", text, re.M)
-    # Read and judge the lockfiles first: one that cannot be read must not leave a changed manifest behind.
-    locks = [inside(root, folder / name) for name in ("package-lock.json", "pnpm-lock.yaml")]
-    saved = {lock: lock.read_bytes() for lock in locks if lock.exists()}
+    for name in ("package-lock.json", "pnpm-lock.yaml"):
+        remember(root, folder / name)
     stale = lock_behind(folder, pkg) or deps(pkg) != before
     write(root, path, json.dumps(pkg, indent=indent[1] if indent else 2, ensure_ascii=False) + "\n")
-    if not stale:
-        return
-    try:
+    if stale:
         update_lockfile(folder, pm)
-    except BaseException:  # half done would pass for done on the next run
-        path.write_text(text)
-        for lock, content in saved.items():
-            lock.write_bytes(content)
-        raise
 
 
 def ci_steps(root: Path) -> list[str]:
@@ -457,14 +492,15 @@ def format_check_off(text: str) -> set[int]:
     def items(node: yaml.Node | None) -> dict:
         return {k.value: (k, v) for k, v in node.value} if isinstance(node, yaml.MappingNode) else {}
 
-    lines = set()
-    for _, job in items(items(yaml.compose(text)).get("jobs", (None, None))[1]).values():
+    lines, loaded = set(), (yaml.safe_load(text) or {}).get("jobs") or {}
+    for name, job in items(items(yaml.compose(text)).get("jobs", (None, None))[1]).values():
         parts = items(job)
         if "uses" in parts and "platform-ci-workflows/.github/workflows/ci-python.yml@" in parts["uses"][1].value:
             block, inputs = parts.get("with", (None, None))
             key, value = items(inputs).get("format-check", (None, None))
-            if key and value.value == "false":
-                if not re.fullmatch(r"\s*format-check:\s*false\s*(#.*)?", text.splitlines()[key.start_mark.line]):
+            # Off outright, or through the matrix in at least one run.
+            if key and (value.value == "false" or any(run.get("format-check") is False for run in matrix_runs(loaded[name.value]))):
+                if not re.fullmatch(r"\s*format-check:\s*(false|([\"']?)\$\{\{[^{}]*\}\}\2)\s*(#.*)?", text.splitlines()[key.start_mark.line]):
                     raise SystemExit("format-check: false shares its line with other settings; edit it by hand")
                 lines.add(key.start_mark.line)
                 if len(inputs.value) == 1:  # its only input: an empty `with:` is not valid
@@ -492,19 +528,33 @@ def ruff_skip(root: Path, folders: list[Path], skip: list[str]) -> None:
             if conf:
                 by_config.setdefault(conf, []).append(str(path.relative_to(conf.parent)))
     for conf, rel in by_config.items():
-        exclude(inside(root, conf), rel)
+        exclude(root, conf, rel)
 
 
-def exclude(conf: Path, rel: list[str]) -> None:
+def exclude(root: Path, conf: Path, rel: list[str]) -> None:
     table = "[tool.ruff.format]" if conf.name == "pyproject.toml" else "[format]"
     text = conf.read_text()
     if table in text:
         raise SystemExit(f"{conf}: has {table} already; add the exclude list by hand")
     body = "".join(f'    "{f}",\n' for f in rel)
-    conf.write_text(f"{text.rstrip()}\n\n{table}\n{SKIP_HEAD}\nexclude = [\n{body}]\n")
+    write(root, conf, f"{text.rstrip()}\n\n{table}\n{SKIP_HEAD}\nexclude = [\n{body}]\n")
 
 
 def apply(root: Path, release: str = "", sha: str = "", skip: list[str] = ()) -> None:
+    """All or nothing: what a failed run left would pass for the repository's own choices on the next one."""
+    UNDO.clear()
+    try:
+        bring(root, release, sha, skip)
+    except BaseException:
+        for path, content in UNDO.items():
+            if content is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.write_bytes(content)
+        raise
+
+
+def bring(root: Path, release: str, sha: str, skip: list[str]) -> None:
     write(root, root / ".editorconfig", (HERE / "editorconfig").read_text())
     ignore = root / ".gitignore"
     lines = ignore.read_text().splitlines() if ignore.exists() else []

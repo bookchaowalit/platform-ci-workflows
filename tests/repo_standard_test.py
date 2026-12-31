@@ -228,6 +228,76 @@ class Standard(unittest.TestCase):
         self.assertIn("\n/b.js\n", ignore)
         self.assertNotIn("/a.js", ignore)
 
+    def test_a_failed_update_undoes_every_file_of_the_run(self):
+        self.ci(("ci-node", "    with:\n      working-directory: web\n"))
+        manifest = {"devDependencies": {"vitest": "5"}}
+        self.write({"a.js": "", "web/b.js": "", "web/c.js": "", "package.json": manifest, "package-lock.json": {},
+                    "web/package.json": manifest, "web/package-lock.json": {}})
+
+        def files():
+            return {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file() and ".git/" not in str(p)}
+
+        def fail(folder, pm):  # the first folder goes well, the second does not
+            if folder == self.root:
+                raise subprocess.CalledProcessError(1, pm)
+            self.lock(folder, pm)
+
+        before = files()
+        rs.update_lockfile = fail
+        with self.assertRaises(subprocess.CalledProcessError):
+            rs.apply(self.root, skip=["a.js", "web/b.js"])
+        self.assertEqual(files(), before)
+        rs.update_lockfile = self.lock
+        rs.apply(self.root, skip=["web/c.js"])
+        self.assertNotIn("!a.js", (self.root / "biome.json").read_text())
+        self.assertEqual(json.loads((self.root / "web/biome.json").read_text())["formatter"]["includes"], ["**", "!c.js"])
+
+    def test_check_names_a_stale_pnpm_lockfile(self):
+        stale = "the lockfile is behind package.json"
+        self.ci(("ci-node", ""))
+        self.write({"package.json": {"devDependencies": {"a": "2"}, "peerDependencies": {"p": "1"}},
+                    "pnpm-lock.yaml": "importers:\n  .:\n    devDependencies:\n      a: {specifier: '1', version: '1'}\n"})
+        self.assertIn(stale, self.gaps())
+        # Current, with an override and a peer the way pnpm records them.
+        self.write({"pnpm-lock.yaml": "settings: {autoInstallPeers: true}\noverrides: {'a@<3': '3'}\nimporters:\n  .:\n"
+                    "    dependencies:\n      p: {specifier: '1', version: '1'}\n    devDependencies:\n      a: {specifier: '3', version: '3'}\n"})
+        self.assertNotIn(stale, self.gaps())
+
+    def test_check_asks_for_the_tests_ci_requires(self):
+        gap = "no `test` script, and CI requires one"
+        self.write({"package.json": {"scripts": {"lint": "x"}}})
+        self.ci(("ci-node", ""), ("ci-node", "    with:\n      require-tests: true\n"))
+        self.assertIn(gap, self.gaps())
+        self.ci(("ci-node", "    with:\n      require-tests: true\n      test-command: make test\n"))
+        self.assertNotIn(gap, self.gaps())
+        self.ci(("ci-node", "    with:\n      require-tests: true\n"))
+        self.write({"package.json": {"scripts": {"test": "x"}}})
+        self.assertNotIn(gap, self.gaps())
+
+    def test_a_format_check_a_matrix_turns_off_is_turned_on(self):
+        self.write({"a.py": "", "ruff.toml": "", ".github/workflows/ci.yml": """jobs:
+  s:
+    strategy: {matrix: {include: [{py: "3.13", fmt: true}, {py: "3.12", fmt: false}]}}
+    uses: bookchaowalit/platform-ci-workflows/.github/workflows/ci-python.yml@%s
+    with:
+      python-version: ${{ matrix.py }}
+      format-check: ${{ matrix.fmt }}
+""" % ("a" * 40)})
+        self.assertIn("CI does not check the Python format", self.gaps())
+        self.assertNotIn("format:check", rs.commands(self.root)[0])
+        rs.apply(self.root)
+        self.assertNotIn("CI does not check the Python format", self.gaps())
+        self.assertNotIn("format-check", (self.root / ".github/workflows/ci.yml").read_text())
+        self.assertIn("format:check", rs.commands(self.root)[0])
+
+    def test_python_coverage_follows_ci(self):
+        self.ci(("ci-python", '    with:\n      coverage-threshold: "80"\n'))
+        self.write({"pyproject.toml": '[project]\ndependencies = ["pytest-cov>=7"]\n'})
+        gate = "uv run --no-sync python -m coverage report --show-missing --precision=2 --fail-under=80"
+        self.assertEqual(rs.commands(self.root)[0]["test"], "uv run --no-sync python -m pytest -q --cov --cov-report= && " + gate)
+        self.ci(("ci-python", '    with:\n      test-command: make test\n      coverage-threshold: "80"\n'))
+        self.assertEqual(rs.commands(self.root)[0]["test"], "make test && " + gate)
+
     def test_the_lockfile_is_judged_group_by_group(self):
         self.write({"pnpm-lock.yaml": "importers:\n  .:\n    devDependencies:\n      a: {specifier: '1', version: '1'}\n"})
         self.assertFalse(rs.lock_behind(self.root, {"devDependencies": {"a": "1"}}))
