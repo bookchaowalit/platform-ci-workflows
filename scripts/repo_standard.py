@@ -19,8 +19,10 @@ import itertools
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import yaml
@@ -260,10 +262,12 @@ def python_test(folder: Path, inputs: dict) -> str:
     test, threshold = str(inputs.get("test-command", "auto")).strip(), str(inputs.get("coverage-threshold", ""))
     if not test or not threshold:
         return "uv run --no-sync python -m pytest -q" if test == "auto" else test
-    if test == "auto":
+    if test != "auto":  # in its own shell, as CI: a comment or a second line must not swallow the gate
+        test = f"bash -eo pipefail -c {shlex.quote(test)}"
+    else:
         test = uv_run(folder, "pytest-cov", PYTEST_COV, "python -m pytest -q --cov --cov-report=")
     gate = uv_run(folder, "pytest-cov", PYTEST_COV, f"python -m coverage report --show-missing --precision=2 --fail-under={threshold}")
-    return test + ("\n" if "\n" in test else " && ") + gate
+    return f"rm -f .coverage .coverage.* && {test} && {gate}"  # data of an earlier run must not satisfy the gate
 
 
 def typecheck(folder: Path) -> str:
@@ -338,7 +342,8 @@ def check(root: Path) -> list[str]:
         # ci-node installs with npm or pnpm only; a project CI does not know may use Yarn.
         accepted = ("package-lock.json", "pnpm-lock.yaml", *(() if inputs else ("yarn.lock",)))
         need(any((x if d == "." else f"{d}/{x}") in files for x in accepted), at + "no lockfile")
-        need(not lock_behind(folder, pkg), at + "the lockfile is behind package.json")
+        # Only what Git has: CI does not see a lockfile that was never committed.
+        need(not lock_behind(folder, pkg, lambda p: p.exists() and p.relative_to(root).as_posix() in files), at + "the lockfile is behind package.json")
         need(inputs.get("format-command", "auto") != "", at + "CI skips the format check")
         for s in ("lint", "format", "format:check", "check"):
             need(s in scripts, f"{at}no `{s}` script")
@@ -377,16 +382,16 @@ def update_lockfile(folder: Path, pm: str) -> None:
     subprocess.run(command, cwd=folder, check=True)
 
 
-def lock_behind(folder: Path, pkg: dict) -> bool:
+def lock_behind(folder: Path, pkg: dict, there: Callable[[Path], bool] = Path.exists) -> bool:
     """The lockfile does not record the dependencies package.json asks for."""
     npm, pnpm = folder / "package-lock.json", folder / "pnpm-lock.yaml"
     groups = ("dependencies", "devDependencies", "optionalDependencies")
-    if pnpm.exists():
+    if there(pnpm):
         doc = (list(yaml.safe_load_all(pnpm.read_text())) or [None])[-1] or {}
         entry = (doc.get("importers") or {}).get(".", doc)
         asked = {k: pkg.get(k, {}) for k in groups}
         if (doc.get("settings") or {}).get("autoInstallPeers"):  # pnpm locks the peers as dependencies
-            peers = {n: v for n, v in pkg.get("peerDependencies", {}).items() if n not in asked["devDependencies"]}
+            peers = {n: v for n, v in pkg.get("peerDependencies", {}).items() if not any(n in names for names in asked.values())}
             asked["dependencies"] = {**peers, **asked["dependencies"]}
         # An override (`name` or `name@range`) takes the place of what package.json asks for.
         forced = {(re.sub(r"(?<=.)@.*", "", str(k)), v) for k, v in (doc.get("overrides") or {}).items()}
@@ -396,7 +401,7 @@ def lock_behind(folder: Path, pkg: dict) -> bool:
             return set(locked) != set(asked[group]) or any(v != asked[group][n] and (n, v) not in forced for n, v in locked.items())
 
         return any(behind(k) for k in groups)
-    if npm.exists():
+    if there(npm):
         locked = json.loads(npm.read_text()).get("packages", {}).get("", {})
         return any(locked.get(k, {}) != pkg.get(k, {}) for k in groups)
     return False
@@ -515,7 +520,12 @@ def edit_ci(root: Path, release: str, sha: str) -> None:
             text = re.sub(rf"(platform-ci-workflows/\.github/workflows/(?:{'|'.join(BUMP)})\.yml@)[0-9a-f]{{40}}([\"']?)([ \t]*#[ \t]*v[\d.]+)?",
                           rf"\g<1>{sha}\g<2> # {release}", text)
         drop = format_check_off(text)
-        write(root, path, "".join(x for i, x in enumerate(text.splitlines(keepends=True)) if i not in drop))
+        text = "".join(x for i, x in enumerate(text.splitlines(keepends=True)) if i not in drop)
+        try:
+            yaml.safe_load(text)
+        except yaml.YAMLError as error:  # such as another job that uses the anchor of a dropped `with:`
+            raise SystemExit(f"{path}: cannot drop format-check: false; edit it by hand ({error})") from error
+        write(root, path, text)
 
 
 def ruff_skip(root: Path, folders: list[Path], skip: list[str]) -> None:
@@ -528,7 +538,7 @@ def ruff_skip(root: Path, folders: list[Path], skip: list[str]) -> None:
             if conf:
                 by_config.setdefault(conf, []).append(str(path.relative_to(conf.parent)))
     for conf, rel in by_config.items():
-        exclude(root, conf, rel)
+        exclude(root, inside(root, conf), rel)
 
 
 def exclude(root: Path, conf: Path, rel: list[str]) -> None:
@@ -547,10 +557,13 @@ def apply(root: Path, release: str = "", sha: str = "", skip: list[str] = ()) ->
         bring(root, release, sha, skip)
     except BaseException:
         for path, content in UNDO.items():
-            if content is None:
-                path.unlink(missing_ok=True)
-            else:
-                path.write_bytes(content)
+            try:  # one file that cannot be put back must not keep the others from it
+                if content is None:
+                    path.unlink(missing_ok=True)
+                elif not path.exists() or path.read_bytes() != content:
+                    path.write_bytes(content)
+            except OSError as error:
+                print(f"{path}: not put back: {error}", file=sys.stderr)
         raise
 
 

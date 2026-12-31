@@ -1,5 +1,7 @@
 """scripts/repo_standard.py on made-up repositories. Usage: python tests/repo_standard_test.py (needs PyYAML, git)."""
 
+import contextlib
+import io
 import json
 import pathlib
 import subprocess
@@ -263,6 +265,42 @@ class Standard(unittest.TestCase):
                     "    dependencies:\n      p: {specifier: '1', version: '1'}\n    devDependencies:\n      a: {specifier: '3', version: '3'}\n"})
         self.assertNotIn(stale, self.gaps())
 
+    def test_a_peer_that_is_optional_too_is_locked_once(self):
+        self.write({"pnpm-lock.yaml": "settings: {autoInstallPeers: true}\nimporters:\n  .:\n"
+                    "    optionalDependencies:\n      p: {specifier: '1', version: '1'}\n"})
+        self.assertFalse(rs.lock_behind(self.root, {"optionalDependencies": {"p": "1"}, "peerDependencies": {"p": "1"}}))
+
+    def test_an_uncommitted_lockfile_does_not_hide_the_committed_one(self):
+        self.ci(("ci-node", ""))
+        self.write({"package.json": {"devDependencies": {"a": "2"}}, "package-lock.json": {}})
+        self.gaps()
+        self.write({"pnpm-lock.yaml": "importers:\n  .:\n    devDependencies:\n      a: {specifier: '2', version: '2'}\n"})
+        self.assertIn("the lockfile is behind package.json", rs.check(self.root))
+
+    def test_a_shared_with_block_is_left_for_a_person(self):
+        uses = "    uses: bookchaowalit/platform-ci-workflows/.github/workflows/ci-python.yml@" + "a" * 40 + "\n"
+        ci = "jobs:\n  a:\n" + uses + "    with: &w\n      format-check: false\n  b:\n    uses: someone/else/.github/workflows/x.yml@v1\n    with: *w\n"
+        self.write({"a.py": "", ".github/workflows/ci.yml": ci})
+        with self.assertRaises(SystemExit):
+            rs.apply(self.root)
+        self.assertEqual((self.root / ".github/workflows/ci.yml").read_text(), ci)
+        self.assertFalse((self.root / "ruff.toml").exists())
+
+    def test_one_file_that_cannot_be_put_back_does_not_stop_the_rest(self):
+        self.write({"package.json": {"devDependencies": {"vitest": "5"}}, "package-lock.json": {}})
+        before = (self.root / "package.json").read_text()
+
+        def fail(folder, pm):  # a folder in the place of the file: nobody can write it, root included
+            (folder / ".editorconfig").unlink()
+            (folder / ".editorconfig").mkdir()
+            raise subprocess.CalledProcessError(1, pm)
+
+        rs.update_lockfile = fail
+        with contextlib.redirect_stderr(io.StringIO()) as said, self.assertRaises(subprocess.CalledProcessError):
+            rs.apply(self.root)
+        self.assertIn(".editorconfig: not put back", said.getvalue())
+        self.assertEqual((self.root / "package.json").read_text(), before)
+
     def test_check_asks_for_the_tests_ci_requires(self):
         gap = "no `test` script, and CI requires one"
         self.write({"package.json": {"scripts": {"lint": "x"}}})
@@ -294,9 +332,10 @@ class Standard(unittest.TestCase):
         self.ci(("ci-python", '    with:\n      coverage-threshold: "80"\n'))
         self.write({"pyproject.toml": '[project]\ndependencies = ["pytest-cov>=7"]\n'})
         gate = "uv run --no-sync python -m coverage report --show-missing --precision=2 --fail-under=80"
-        self.assertEqual(rs.commands(self.root)[0]["test"], "uv run --no-sync python -m pytest -q --cov --cov-report= && " + gate)
-        self.ci(("ci-python", '    with:\n      test-command: make test\n      coverage-threshold: "80"\n'))
-        self.assertEqual(rs.commands(self.root)[0]["test"], "make test && " + gate)
+        clean = "rm -f .coverage .coverage.* && "
+        self.assertEqual(rs.commands(self.root)[0]["test"], clean + "uv run --no-sync python -m pytest -q --cov --cov-report= && " + gate)
+        self.ci(("ci-python", '    with:\n      test-command: "make test # all"\n      coverage-threshold: "80"\n'))
+        self.assertEqual(rs.commands(self.root)[0]["test"], clean + "bash -eo pipefail -c 'make test # all' && " + gate)
 
     def test_the_lockfile_is_judged_group_by_group(self):
         self.write({"pnpm-lock.yaml": "importers:\n  .:\n    devDependencies:\n      a: {specifier: '1', version: '1'}\n"})
