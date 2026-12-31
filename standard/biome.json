@@ -1,0 +1,18 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
+  "files": {
+    "includes": [
+      "**/*.{ts,tsx,js,jsx,mjs,cjs,mts,cts}",
+      "!**/{.next,.wrangler,build,coverage,dist,out,public,vendor,generated,design-floor}",
+      "!**/*.min.*",
+      "!**/worker-configuration.d.ts"
+    ]
+  },
+  "assist": { "enabled": false },
+  "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 100 },
+  "linter": { "rules": {
+      "preset": "recommended",
+      "style": { "noNonNullAssertion": "off" },
+      "suspicious": { "noAssignInExpressions": "off", "noImplicitAnyLet": "off" }
+    } }
+}

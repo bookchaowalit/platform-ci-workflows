@@ -6,7 +6,7 @@ get no CI/CD.
 
 | Workflow | Does |
 |---|---|
-| [`ci-node.yml`](.github/workflows/ci-node.yml) | npm/pnpm install (lockfile required), Biome or ESLint, typecheck, Vitest / `test` script, optional coverage gate, optional build |
+| [`ci-node.yml`](.github/workflows/ci-node.yml) | npm/pnpm install (lockfile required), format check, Biome or ESLint, typecheck, Vitest / `test` script, optional coverage gate, optional build |
 | [`ci-python.yml`](.github/workflows/ci-python.yml) | uv install, Ruff lint + format check, mypy or pyright, pytest (or a custom test command), optional coverage gate |
 | [`security.yml`](.github/workflows/security.yml) | Gitleaks, Semgrep CE, OSV-Scanner, Trivy fs (vuln + IaC misconfig) |
 | [`deploy-railway.yml`](.github/workflows/deploy-railway.yml) | CD after CI passes on `main`: `mode: verify` (v1.3.0) waits for the deployment Railway makes itself and checks it, read-only; `mode: deploy` (v1.2.0) asks Railway to deploy that exact commit. Both smoke-test (health + commit) and fail loudly with a rollback command |
@@ -99,6 +99,7 @@ Each step's command input defaults to `auto`, which detects the tool from the fi
 
 - **pnpm**: the version comes from `packageManager` in `package.json`, or the `pnpm-version` input.
 - **Node lint**: `biome ci .` when `biome.json(c)` exists, else the `lint` script, else skipped with a warning.
+- **Node format**: the `format:check` script when there is one (v1.9.0).
 - **Node typecheck**: the `typecheck` script, else `tsc --noEmit` when `tsconfig.json` exists.
 - **Python install** uses `uv sync --locked --all-extras` when the checkout has `uv.lock`.
   CI stops if the lockfile no longer matches the project metadata. Update it with `uv lock`.
@@ -254,6 +255,12 @@ GitHub branch trigger removed, so Railway does not deploy `main` by itself; veri
 Pilot: `finance-accounts-api/docs/runbooks/cd-pilot.md` (verify mode). For Vercel: a token scoped to the team and
 `"git": {"deploymentEnabled": {"main": false}}` in `vercel.json`. `vars.CD_DEPLOY` keeps the job
 off until the owner turns it on. The runner needs `curl` and `jq` (GitHub-hosted images have both).
+
+## Repository standard
+
+[`standard/README.md`](standard/README.md) says how every repository is laid out: the shared files, script names,
+formatters and CI. [`scripts/repo_standard.py`](scripts/repo_standard.py) checks a checkout against it
+(`check`), brings one there (`apply`) and prints the commands to work with (`commands`). Tests: `tests/repo_standard_test.py`.
 
 ## Adoption report
 

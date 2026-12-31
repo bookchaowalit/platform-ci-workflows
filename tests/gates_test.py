@@ -21,6 +21,7 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 # Env names each tested step must receive from its `env:` block; the harness sets exactly these.
 STEP_ENV = {
     ("ci-node.yml", "Coverage gate"): {"THRESHOLD"},
+    ("ci-node.yml", "Format"): {"CMD", "PM"},
     ("ci-node.yml", "Test"): {"CMD", "PM", "REQUIRE_TESTS", "THRESHOLD"},
     ("ci-node.yml", "Tests that ran"): {"MAX_SKIPPED", "OUTCOME"},
     ("ci-python.yml", "Coverage gate"): {"THRESHOLD"},
