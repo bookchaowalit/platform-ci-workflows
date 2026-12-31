@@ -252,7 +252,11 @@ def node_steps(folder: Path, inputs: dict, scripts: dict, pm: str) -> dict:
 
 def uv_run(folder: Path, tool: str, fallback: str, command: str) -> str:
     """As CI: the project's own tool where it installs one, the fallback version otherwise."""
-    asked = "\n".join(p.read_text() for p in (folder / "pyproject.toml", *folder.glob("requirements*.txt")) if p.exists())
+    # Read only what the install step of ci-python installs from.
+    pins = [p for p in (folder / "requirements.txt", folder / "requirements-dev.txt") if p.exists()]
+    if (folder / "uv.lock").exists() or not pins:
+        pins = [p for p in [folder / "pyproject.toml"] if p.exists()]
+    asked = "\n".join(p.read_text() for p in pins)
     own = re.search(rf"(^|[\"'])\s*{tool}\s*([\[=<>~!;\"']|$)", asked, re.M)
     return f"uv run --no-sync {'' if own else f'--with {tool}=={fallback} '}{command}"
 
@@ -266,7 +270,7 @@ def python_test(folder: Path, inputs: dict) -> str:
         test = f"bash -eo pipefail -c {shlex.quote(test)}"
     else:
         test = uv_run(folder, "pytest-cov", PYTEST_COV, "python -m pytest -q --cov --cov-report=")
-    gate = uv_run(folder, "pytest-cov", PYTEST_COV, f"python -m coverage report --show-missing --precision=2 --fail-under={threshold}")
+    gate = uv_run(folder, "pytest-cov", PYTEST_COV, f"python -m coverage report --show-missing --precision=2 --fail-under={shlex.quote(threshold)}")
     return f"rm -f .coverage .coverage.* && {test} && {gate}"  # data of an earlier run must not satisfy the gate
 
 
@@ -393,6 +397,10 @@ def lock_behind(folder: Path, pkg: dict, there: Callable[[Path], bool] = Path.ex
         if (doc.get("settings") or {}).get("autoInstallPeers"):  # pnpm locks the peers as dependencies
             peers = {n: v for n, v in pkg.get("peerDependencies", {}).items() if not any(n in names for names in asked.values())}
             asked["dependencies"] = {**peers, **asked["dependencies"]}
+        # A name in several groups is locked in one: optional, then dependencies, then dev.
+        optional = asked["optionalDependencies"]
+        asked["dependencies"] = {n: v for n, v in asked["dependencies"].items() if n not in optional}
+        asked["devDependencies"] = {n: v for n, v in asked["devDependencies"].items() if n not in optional and n not in asked["dependencies"]}
         # An override (`name` or `name@range`) takes the place of what package.json asks for.
         forced = {(re.sub(r"(?<=.)@.*", "", str(k)), v) for k, v in (doc.get("overrides") or {}).items()}
 
@@ -497,16 +505,30 @@ def format_check_off(text: str) -> set[int]:
     def items(node: yaml.Node | None) -> dict:
         return {k.value: (k, v) for k, v in node.value} if isinstance(node, yaml.MappingNode) else {}
 
-    lines, loaded = set(), (yaml.safe_load(text) or {}).get("jobs") or {}
-    for name, job in items(items(yaml.compose(text)).get("jobs", (None, None))[1]).values():
+    seen, shared = set(), []  # shared: the nodes an alias points at
+
+    def walk(node: yaml.Node | None) -> None:
+        if id(node) in seen:
+            shared.append(node)
+        elif isinstance(node, yaml.CollectionNode):
+            seen.add(id(node))
+            for child in node.value:
+                for part in child if isinstance(child, tuple) else (child,):
+                    walk(part)
+
+    lines, tree = set(), yaml.compose(text)
+    walk(tree)
+    for _, job in items(items(tree).get("jobs", (None, None))[1]).values():
         parts = items(job)
         if "uses" in parts and "platform-ci-workflows/.github/workflows/ci-python.yml@" in parts["uses"][1].value:
             block, inputs = parts.get("with", (None, None))
             key, value = items(inputs).get("format-check", (None, None))
             # Off outright, or through the matrix in at least one run.
-            if key and (value.value == "false" or any(run.get("format-check") is False for run in matrix_runs(loaded[name.value]))):
+            if key and (value.value == "false" or any(run.get("format-check") is False for run in matrix_runs(yaml.SafeLoader("").construct_document(job)))):
                 if not re.fullmatch(r"\s*format-check:\s*(false|([\"']?)\$\{\{[^{}]*\}\}\2)\s*(#.*)?", text.splitlines()[key.start_mark.line]):
                     raise SystemExit("format-check: false shares its line with other settings; edit it by hand")
+                if any(n.start_mark.index <= key.start_mark.index < n.end_mark.index for n in shared):
+                    raise SystemExit("format-check: false is in a block that a YAML alias uses elsewhere; edit it by hand")
                 lines.add(key.start_mark.line)
                 if len(inputs.value) == 1:  # its only input: an empty `with:` is not valid
                     lines.add(block.start_mark.line)
@@ -520,12 +542,7 @@ def edit_ci(root: Path, release: str, sha: str) -> None:
             text = re.sub(rf"(platform-ci-workflows/\.github/workflows/(?:{'|'.join(BUMP)})\.yml@)[0-9a-f]{{40}}([\"']?)([ \t]*#[ \t]*v[\d.]+)?",
                           rf"\g<1>{sha}\g<2> # {release}", text)
         drop = format_check_off(text)
-        text = "".join(x for i, x in enumerate(text.splitlines(keepends=True)) if i not in drop)
-        try:
-            yaml.safe_load(text)
-        except yaml.YAMLError as error:  # such as another job that uses the anchor of a dropped `with:`
-            raise SystemExit(f"{path}: cannot drop format-check: false; edit it by hand ({error})") from error
-        write(root, path, text)
+        write(root, path, "".join(x for i, x in enumerate(text.splitlines(keepends=True)) if i not in drop))
 
 
 def ruff_skip(root: Path, folders: list[Path], skip: list[str]) -> None:
