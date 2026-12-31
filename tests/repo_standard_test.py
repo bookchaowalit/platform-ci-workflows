@@ -161,6 +161,32 @@ class Standard(unittest.TestCase):
                     ".github/workflows/b.yml": "jobs:\n  b:\n    strategy: {matrix: {d: [three, gone], exclude: [{d: gone}]}}\n" + uses + with_})
         self.assertEqual([d for d, _ in rs.python_folders(self.root)], ["one", "two", "three"])
 
+    def test_a_matrix_known_only_while_ci_runs_keeps_the_job(self):
+        inputs = {"working-directory": "${{ matrix.d }}", "python-version": "${{ matrix.py }}"}
+
+        def runs(matrix):
+            return rs.matrix_runs({"strategy": {"matrix": matrix}, "with": inputs})
+        later = "${{ fromJSON(needs.a.outputs.b) }}"
+        self.assertEqual(runs({"include": later}), [inputs])
+        self.assertEqual(runs({"d": later}), [inputs])
+        self.assertEqual(runs({"d": later, "py": ["3.12"], "exclude": later}), [{**inputs, "python-version": "3.12"}])
+        self.assertEqual(runs({"d": later, "include": [{"d": "one"}]}), [inputs, {**inputs, "working-directory": "one"}])
+
+    def test_a_node_job_without_a_project_is_named(self):
+        self.ci(("ci-node", "    with:\n      working-directory: gone\n"), ("ci-node", "    with:\n      working-directory: web\n"))
+        self.write({"web/package.json": {"scripts": {"build": "x"}}})
+        subprocess.run(["git", "-C", str(self.root), "add", "-A"], check=True)
+        named = [g for g in rs.check(self.root) if "no package.json" in g]
+        self.assertEqual(named, ["gone: CI runs ci-node here, and there is no package.json"])
+
+    def test_the_guide_names_the_tools_and_node_ci_uses(self):
+        self.write({"requirements-dev.txt": "ruff==0.16.0\n", "a.py": "", "package.json": {"engines": {"node": ">=24"}}})
+        self.ci(("ci-python", ""))
+        self.assertEqual(rs.commands(self.root)[0]["lint"], "uv run --no-sync ruff check .")
+        self.assertEqual(rs.node_version(self.root, {"node-version-file": "package.json"}), ">=24")
+        self.write({".nvmrc": "24\n"})
+        self.assertEqual((rs.node_version(self.root, {}), rs.node_version(self.root, {"working-directory": "."})), ("24", "22"))
+
     def test_a_folder_spelled_with_a_dot_finds_its_lockfile(self):
         self.ci(("ci-node", "    with:\n      working-directory: ./web\n"), ("security", ""))
         self.write({"README.md": "x\n", "web/package.json": {"devDependencies": {"vitest": "5"}}, "web/package-lock.json": {}})

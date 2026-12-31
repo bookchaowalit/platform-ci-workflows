@@ -104,11 +104,14 @@ def matrix_runs(job: dict) -> list[dict]:
     if not isinstance(matrix, dict):
         return [inputs]
     axes = {k: v for k, v in matrix.items() if isinstance(v, list) and k not in ("include", "exclude")}
-    runs = [dict(zip(axes, combo, strict=True)) for combo in itertools.product(*axes.values())] if axes else []
-    runs = [r for r in runs if not any(all(r.get(k) == v for k, v in x.items()) for x in matrix.get("exclude") or [])]
+    # `${{ fromJSON(...) }}` is known only while CI runs: the job stays, with that expression left in its inputs
+    dynamic = {k for k, v in matrix.items() if isinstance(v, str)}
+    runs = [dict(zip(axes, combo, strict=True)) for combo in itertools.product(*axes.values())] if axes or dynamic else []
+    static = {k: matrix.get(k) if isinstance(matrix.get(k), list) else [] for k in ("include", "exclude")}
+    runs = [r for r in runs if not any(all(r.get(k) == v for k, v in x.items()) for x in static["exclude"])]
     original = list(runs)  # `include` extends these only, never a run another `include` added
-    for extra in matrix.get("include") or []:
-        same = [r for r in original if all(r[k] == v for k, v in extra.items() if k in axes)]
+    for extra in static["include"]:
+        same = [r for r in original if all(r[k] == v for k, v in extra.items() if k in axes)] if not dynamic & set(extra) else []
         for r in same:
             r.update(extra)
         if not same:
@@ -182,8 +185,14 @@ def node_folders(root: Path) -> list[tuple[str, dict]]:
 
 def node_version(root: Path, inputs: dict) -> str:
     """The Node version CI uses: from the file it names, or the input."""
-    file = root / str(inputs.get("node-version-file") or "-")
-    if file.is_file() and file.name != "package.json":
+    file = root / str(inputs.get("node-version-file") or ("-" if inputs else ".nvmrc"))  # no inputs: CI does not run this one
+    if file.is_file() and file.name == "package.json":  # in the order of setup-node
+        pkg = json.loads(file.read_text())
+        runtime = (pkg.get("devEngines") or {}).get("runtime") or []
+        named = [r.get("version") for r in (runtime if isinstance(runtime, list) else [runtime]) if r.get("name") == "node"]
+        found = [(pkg.get("volta") or {}).get("node"), *named, (pkg.get("engines") or {}).get("node")]
+        return next((str(v) for v in found if v), str(inputs.get("node-version", "22")))
+    if file.is_file():
         return file.read_text().strip()
     return str(inputs.get("node-version", "22"))
 
@@ -250,15 +259,19 @@ def node_steps(folder: Path, inputs: dict, scripts: dict, pm: str) -> dict:
     return {**steps, "build": inputs.get("build-command", "") if inputs else script("build")}
 
 
-def uv_run(folder: Path, tool: str, fallback: str, command: str) -> str:
-    """As CI: the project's own tool where it installs one, the fallback version otherwise."""
+def installs(folder: Path, tool: str) -> bool:
+    """Whether the project puts this tool into its own environment."""
     # Read only what the install step of ci-python installs from.
     pins = [p for p in (folder / "requirements.txt", folder / "requirements-dev.txt") if p.exists()]
     if (folder / "uv.lock").exists() or not pins:
         pins = [p for p in [folder / "pyproject.toml"] if p.exists()]
     asked = "\n".join(p.read_text() for p in pins)
-    own = re.search(rf"(^|[\"'])\s*{tool}\s*([\[=<>~!;\"']|$)", asked, re.M)
-    return f"uv run --no-sync {'' if own else f'--with {tool}=={fallback} '}{command}"
+    return bool(re.search(rf"(^|[\"'])\s*{tool}\s*([\[=<>~!;\"']|$)", asked, re.M))
+
+
+def uv_run(folder: Path, tool: str, fallback: str, command: str) -> str:
+    """As CI: the project's own tool where it installs one, the fallback version otherwise."""
+    return f"uv run --no-sync {'' if installs(folder, tool) else f'--with {tool}=={fallback} '}{command}"
 
 
 def python_test(folder: Path, inputs: dict) -> str:
@@ -306,9 +319,10 @@ def commands(root: Path) -> list[dict]:
                 'uv venv && uv pip install -e ".[dev]"' if (folder / "pyproject.toml").exists() else "")
         entry = {"folder": d, "kind": "python", "python": str(inputs.get("python-version", "3.13")), "install": install}
         if inputs.get("lint-command", "auto") == "auto":
-            entry["lint"] = "uvx ruff@0.17.1 check ."
+            ruff = "uv run --no-sync ruff" if installs(folder, "ruff") else "uvx ruff@0.17.1"
+            entry["lint"] = f"{ruff} check ."
             if inputs.get("format-check", True):
-                entry["format:check"] = "uvx ruff@0.17.1 format --check ."
+                entry["format:check"] = f"{ruff} format --check ."
         elif inputs["lint-command"]:
             entry["lint"] = inputs["lint-command"]
         types = inputs.get("typecheck-command", "auto")
@@ -340,6 +354,9 @@ def check(root: Path) -> list[str]:
         if m:
             need(re.search(r"@[0-9a-f]{40}$", uses), f"{m[1]} is not pinned to a commit")
             need(m[1] != "ci-node" or formats(uses), "the pinned ci-node does not check the format")
+    for d in dict.fromkeys(project(root, i) for name, i in jobs(root) if name == "ci-node"):
+        # (a folder that is known only while CI runs cannot be looked at here)
+        need("${{" in d or ("package.json" if d == "." else f"{d}/package.json") in files, f"{d}: CI runs ci-node here, and there is no package.json")
     for d, inputs in node_folders(root):
         folder, pkg = root / d, package(root / d)
         scripts, at = pkg.get("scripts", {}), "" if d == "." else f"{d}: "

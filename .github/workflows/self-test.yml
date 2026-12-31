@@ -36,7 +36,7 @@ jobs:
       - name: actionlint (with shellcheck)
         run: '"$RUNNER_TEMP/actionlint" -color'
       - name: shellcheck scripts
-        run: shellcheck scripts/*.sh
+        run: shellcheck scripts/*.sh mobile-try/*.sh mobile-store/*.sh
 
   python-postgres:
     # Exercises ci-python + postgres on a GitHub-hosted runner (the pilots cover Railway).
@@ -81,6 +81,8 @@ jobs:
         run: uv run --no-project --with "pyyaml==$PYYAML_VERSION" python tests/trivy_scan_test.py
       - name: A report that cannot be stored is a warning, a failed scan is not
         run: uv run --no-project --with "pyyaml==$PYYAML_VERSION" python tests/security_upload_test.py
+      - name: Mobile try tests
+        run: uv run --no-project python tests/mobile_try_test.py
 
   adoption-tests:
     # scripts/adoption_report.py against throwaway git histories and a GitHub API stub:

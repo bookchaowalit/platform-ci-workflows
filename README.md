@@ -14,6 +14,9 @@ get no CI/CD.
 | [`image-scan.yml`](.github/workflows/image-scan.yml) | Builds the Dockerfile, exports the image as a tarball and scans it with Trivy (OS and language packages inside the image). Public repos: hosted runner. Private repos: runner `["self-hosted","linux","x64","docker"]` (rootless podman on the homelab box). `fail-on-findings: false` = report only (job summary + artifact) while a repo fixes its base image (v1.6.1). Opt-in (v1.6.0) |
 | [`design-floor.yml`](.github/workflows/design-floor.yml) | ADR-0007 design floor: builds the app, then runs the pinned checker (WCAG 2.2 AA floor, Thai typography, five widths) against its `design-floor.json`; report and screenshots as an artifact. Opt-in (v1.4.0; checker 1.1.0 since v1.5.0) |
 
+[`mobile-try/`](mobile-try/README.md) is not a reusable workflow: it builds our public mobile apps for private
+testing and opens each one on an Android emulator and an iPhone simulator.
+
 Everything runs as pinned binaries or pinned packages, without Docker, so the same workflows
 run on GitHub-hosted runners and on the Railway self-hosted runner.
 
@@ -120,6 +123,10 @@ as it adopts the TDD + SDD standard (ADR-0004 in `architecture-docs`).
 | `require-tests: true` | `ci-node` | With `test-command: auto`, `package.json` must have a `test` script. This also applies when coverage runs Vitest or Jest directly. (pytest already fails when it collects no tests.) |
 | `coverage-threshold: "80"` | `ci-node` | Runs `vitest run` (needs `@vitest/coverage-v8` or `-istanbul`; Vitest wins when both are listed) or `jest` directly with coverage. The gate compares the proportion of covered **lines** with the threshold. The json-summary percentage must agree with the counts within 0.01 percentage points. If the `test` script adds flags, env or a wrapper (`--project`, `NODE_OPTIONS`, dotenv), pass a custom `test-command` that writes `coverage/coverage-summary.json` (json-summary reporter). Set `test.coverage.include` (Vitest) or `collectCoverageFrom` (Jest), or files no test imports are left out of the total |
 | `coverage-threshold: "80"` | `ci-python` | Runs `pytest --cov` (installs pinned `pytest-cov` if missing) and gates **total** coverage with `coverage report --precision=2 --fail-under`. At an 80% threshold, 79.5% fails and 79.996% rounds to 80.00% and passes. A 100% threshold requires full coverage. Set `[tool.coverage.run] source` so only your code is measured and unimported files still count. A custom `test-command` must leave `.coverage` data. Run `coverage combine` after `coverage run -p` |
+| `max-skipped: "0"` | both | The most tests that may be skipped (v1.9.0). More fail the job, and so does a run whose result cannot be read (pytest, unittest, Vitest, Jest, `node --test` and Playwright are; in a command that starts several runners, one whose result cannot be read is not noticed; a command that runs Playwright more than once should use the same reporters each time, or the count can be off). Without it the job only says how many were skipped |
+
+Without any input, a run in which **every** test was skipped fails, and each run writes
+`test-evidence: passed=… failed=… skipped=…` to its log and summary. The hub's `quality_matrix.py` reads that line.
 
 Both workflows reject a coverage threshold paired with an empty `test-command`.
 
